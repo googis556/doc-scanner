@@ -19,10 +19,16 @@ async function load(blob){
 
 /* ---- 모서리 찾기 (계산은 detect.js) ---- */
 function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절반씩 줄인다
-  const s=360/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
+  const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-function detect(src){const{data,w,h}=shrink(src,src.width,src.height);return findQuad(data,w,h)}
+const VER='3',jobs=new Map();let brain=null,jobId=0;
+// 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
+function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
+  b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
+  b.onerror=e=>{console.error(e.message);b.terminate();if(brain===b)brain=null;for(const j of jobs.values())j({q:null,err:'worker'});jobs.clear()};return b}
+const locate=(img,prev)=>new Promise(ok=>{const id=++jobId;jobs.set(id,ok);wake().postMessage({id,...img,prev},[img.data.buffer])});
+async function detect(src){const r=await locate(shrink(src,src.width,src.height));if(r.err)console.warn(r.err);return r.q}
 
 /* ---- 원근 보정 ---- */
 function homography(W,H,q){ // 출력 (0..W,0..H) -> 원본 좌표
@@ -72,7 +78,7 @@ async function take(files){
   files=[...files];if(!files.length||busy)return;busy=true;let bad=0,miss=0;
   try{for(let i=0;i<files.length;i++){
     say(files.length>1?`${files.length}장 중 ${i+1}번째 처리 중…`:'문서 모서리를 찾는 중…');await tick();
-    try{const src=await load(files[i]),q=detect(src),p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};
+    try{const src=await load(files[i]),q=await detect(src),p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};
       if(files.length===1){say('');open(p,src,true)}
       else{if(!q){p.quad=FULL();miss++}await render(src,p);free(src);pages.push(p);draw()}
     }catch(e){console.error(e);bad++}}
@@ -83,40 +89,55 @@ async function take(files){
 for(const i of['cam','pick'])$(i).onchange=e=>{const f=[...e.target.files];e.target.value='';closeCam();take(f)};
 
 /* ---- 카메라: 비추는 동안 문서 테두리를 따라가며 보여 준다 ---- */
-let cam=null; // {stream, worker, goal: 찾은 위치, view: 화면에 그린 위치, seen: 마지막으로 찾은 시각}
+let cam=null; // {stream, goal: 찾은 위치, view: 화면에 그린 위치, seen: 마지막으로 찾은 시각}
 const vid=$('vid'),calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const gap=(a,b)=>Math.max(...a.map((p,i)=>dist(p,b[i])));
 const align=(q,ref)=>[0,1,2,3].map(k=>q.slice(k).concat(q.slice(0,k))).sort((a,b)=>gap(a,ref)-gap(b,ref))[0]; // 꼭짓점 순서가 바뀌어 테두리가 빙글 도는 것을 막는다
+const order=q=>{let k=0;q.forEach((p,i)=>{if(p[0]+p[1]<q[k][0]+q[k][1])k=i});return q.slice(k).concat(q.slice(0,k))};
+const canShoot=typeof ImageCapture==='function'&&'takePhoto'in ImageCapture.prototype; // 있으면 고화질 사진을 따로 찍는다
 async function openCam(){
-  if(busy||cam)return;const me=cam={goal:null,view:null,maybe:null,seen:0,wait:false};$('camera').hidden=false;$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});
+  if(busy||cam)return;const me=cam={goal:null,view:null,seen:0,wait:false,cost:0,n:0};$('camera').hidden=false;$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('no camera api');
-    const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+    const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:canShoot?1920:3840},height:{ideal:canShoot?1440:2160},frameRate:{ideal:30}}});
     if(cam!==me){st.getTracks().forEach(t=>t.stop());return}
     me.stream=st;vid.srcObject=st;await vid.play();if(cam!==me)return;
-    me.worker=new Worker('detect.js?v=2');me.worker.onmessage=e=>{me.wait=false;found(me,e.data)};me.worker.onerror=e=>{console.error(e.message);me.wait=true};
-    $('snap').disabled=false;look(me);frame(me);
+    $('snap').disabled=false;next(me);frame(me);
   }catch(e){if(cam!==me)return;console.warn(e);stop(me);$('camhint').textContent=e.name==='NotAllowedError'?'카메라 사용이 허용되지 않았습니다. 브라우저 설정에서 허용하거나 아래 기본 카메라를 쓰세요.':'이 화면에서는 카메라를 켤 수 없습니다. 아래 기본 카메라를 쓰세요.'}}
-function stop(me){clearTimeout(me.timer);cancelAnimationFrame(me.raf);me.stream?.getTracks().forEach(t=>t.stop());me.worker?.terminate();vid.srcObject=null}
+function stop(me){clearTimeout(me.timer);cancelAnimationFrame(me.raf);me.stream?.getTracks().forEach(t=>t.stop());vid.srcObject=null}
 function closeCam(){if(!cam)return;stop(cam);cam=null;$('camera').hidden=true}
-function look(me){if(cam!==me)return;
-  if(!me.wait&&vid.videoWidth&&vid.readyState>1){me.wait=true;const s=shrink(vid,vid.videoWidth,vid.videoHeight);me.worker.postMessage(s,[s.data.buffer])}
-  me.timer=setTimeout(look,30,me)}
-function found(me,q){if(cam!==me)return;const now=performance.now();
-  if(q){if(me.goal)q=align(q,me.goal);
+// 새 화면이 들어올 때마다 분석한다 (이전 분석이 끝난 뒤에만)
+function next(me){if(cam!==me)return;if(vid.requestVideoFrameCallback)vid.requestVideoFrameCallback(()=>look(me));else me.timer=setTimeout(look,33,me)}
+const mid=mk(1,1),small=mk(1,1),mg=mid.getContext('2d'),sg=small.getContext('2d',{willReadFrequently:true});
+function sample(){ // 캔버스를 재사용해 매 프레임 부담을 줄인다
+  const W=vid.videoWidth,H=vid.videoHeight,s=384/Math.max(W,H),w=Math.round(W*s),h=Math.round(H*s);
+  if(small.width!==w||small.height!==h){small.width=w;small.height=h;mid.width=w*2;mid.height=h*2}
+  mg.drawImage(vid,0,0,w*2,h*2);sg.drawImage(mid,0,0,w,h);return{data:sg.getImageData(0,0,w,h).data,w,h}}
+async function look(me){if(cam!==me)return;
+  if(!vid.videoWidth||vid.readyState<2||vid.paused){me.timer=setTimeout(next,60,me);return}
+  const t=performance.now(),img=sample();me.cost+=performance.now()-t;
+  // 화면을 읽는 데만 오래 걸리는 기기에서는 영상 해상도를 낮춘다
+  if(++me.n===40&&me.cost/40>18)me.stream.getVideoTracks()[0].applyConstraints({width:{ideal:1920},height:{ideal:1080}}).catch(()=>{});
+  const r=await locate(img,me.goal);if(cam!==me)return;
+  if(r.err==='worker'&&(me.fail=(me.fail||0)+1)>3){$('camhint').textContent='자동 인식을 불러오지 못했습니다. 찍은 뒤 모서리를 직접 맞춰 주세요.';return}
+  found(me,r.q);next(me)}
+function found(me,q){const now=performance.now();
+  if(q){if(me.goal)q=align(q,me.goal);const far=me.goal?gap(q,me.goal):0;
     // 갑자기 멀리 튀면 두 번 연속 같은 곳일 때만 옮긴다
-    if(!me.goal||gap(q,me.goal)<.12||(me.maybe&&gap(align(q,me.maybe),me.maybe)<.06)){me.goal=q;me.maybe=null;me.seen=now;if(!me.view)me.view=q.map(p=>p.slice())}else me.maybe=q}
-  const on=now-me.seen<700&&!!me.goal;if(!on)me.goal=me.view=null;$('trace').style.opacity=on?1:0;
+    if(!me.goal||far<.15||(me.maybe&&gap(align(q,me.maybe),me.maybe)<.06)){me.goal=q;me.maybe=null;me.seen=now;if(!me.view)me.view=q.map(p=>p.slice())}else me.maybe=q}
+  const on=now-me.seen<450&&!!me.goal;if(!on)me.goal=me.view=null;$('trace').style.opacity=on?1:0;
   const t=on?'문서를 찾았습니다. 버튼을 눌러 찍으세요.':'문서 전체가 보이게 비춰 주세요.';if($('camhint').textContent!==t)$('camhint').textContent=t}
-function frame(me){if(cam!==me)return;const w=vid.videoWidth,h=vid.videoHeight;
-  if(me.goal&&w){const k=calm?1:.45;me.view.forEach((p,i)=>{p[0]+=(me.goal[i][0]-p[0])*k;p[1]+=(me.goal[i][1]-p[1])*k});
-    const a=me.view.map(p=>[p[0]*w,p[1]*h]),d='M'+a.map(p=>p.map(v=>v.toFixed(1)).join(' ')).join('L')+'Z';$('trace').setAttribute('viewBox',`0 0 ${w} ${h}`);$('dim').setAttribute('d',`M0 0H${w}V${h}H0Z${d}`);$('line').setAttribute('d',d);
-    [...$('dots').children].forEach((c,i)=>{c.setAttribute('cx',a[i][0]);c.setAttribute('cy',a[i][1]);c.setAttribute('r',Math.max(w,h)/75)})}
-  me.raf=requestAnimationFrame(()=>frame(me))}
+function frame(me,last=performance.now()){if(cam!==me)return;const w=vid.videoWidth,h=vid.videoHeight,now=performance.now();
+  if(me.goal&&w){const g=gap(me.view,me.goal),f=Math.min(.85,.12+g*14),k=calm?1:1-Math.pow(1-f,(now-last)/16.7); // 가만히 있을 땐 떨림을 눌러 주고, 움직이면 바로 따라간다
+    me.view.forEach((p,i)=>{p[0]+=(me.goal[i][0]-p[0])*k;p[1]+=(me.goal[i][1]-p[1])*k});
+    const d='M'+me.view.map(p=>(p[0]*w).toFixed(1)+' '+(p[1]*h).toFixed(1)).join('L')+'Z';if(me.w!==w||me.h!==h){me.w=w;me.h=h;$('trace').setAttribute('viewBox',`0 0 ${w} ${h}`)}$('line').setAttribute('d',d)}
+  me.raf=requestAnimationFrame(()=>frame(me,now))}
+// 고화질 사진을 지원하는 기기는 사진으로, 아니면 영상의 현재 화면으로 찍는다
+async function still(me){if(!canShoot)return null;try{const b=await Promise.race([new ImageCapture(me.stream.getVideoTracks()[0]).takePhoto(),new Promise((_,no)=>setTimeout(no,3500,Error('timeout')))]);return await load(b)}catch(e){console.warn(e);return null}}
 $('shoot').onclick=openCam;$('camclose').onclick=closeCam;
 $('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth)return;busy=true;$('snap').disabled=true;
-  try{const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight)),src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height);vid.pause();const live=me.goal&&order(me.goal);await tick();
-    let q=detect(src);if(live&&(!q||gap(align(q,live),live)>.08))q=live; // 화면에 보이던 테두리를 우선한다
+  try{const live=me.goal&&order(me.goal),shot=await still(me);let src=shot;if(!src){const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}vid.pause();$('camhint').textContent='처리 중…';
+    let q=await detect(src);if(!shot&&live&&(!q||gap(align(q,live),live)>.08))q=live; // 화면에 보이던 테두리를 우선한다
     const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};closeCam();open(p,src,true)}
   catch(e){console.error(e);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false}};
 // 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
@@ -186,4 +207,5 @@ let ask;addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;$('i
 $('install').onclick=()=>{ask?.prompt();$('inst').hidden=true};
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(e=>console.warn(e));
 restore();
+setTimeout(wake,600);
 }
