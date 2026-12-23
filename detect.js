@@ -25,6 +25,12 @@ function refine(d,w,h,q){
     let best=-1,bs=0,be=0;for(let s=0;s<M;s++)for(let f=0;f<M;f++){let v=0;for(let i=0;i<K;i++)v+=G[i*M+Math.round(s+(f-s)*i/(K-1))];
       v=v/K-(Math.abs(s-R)+Math.abs(f-R))/R*1.2;if(v>best){best=v;bs=s-R;be=f-R}}
     if(best<4)bs=be=0;
+    else{ // 1픽셀보다 세밀하게: 줄 근처에서 경계의 무게중심을 재고, 튀는 점을 빼며 직선을 다시 맞춘다
+      const P=[];for(let i=0;i<K;i++){const t=.04+.92*i/(K-1),u=i/(K-1),c=bs+(be-bs)*u,x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;let S=0,O=0;
+        for(let o=-2.5;o<=2.5;o+=.5){let g=0;const z=c+o;for(let k=0;k<3;k++)g+=Math.abs(at(x+nx*(z+.8),y+ny*(z+.8),k)-at(x+nx*(z-.8),y+ny*(z-.8),k));g=Math.max(0,g-8)*(1-Math.abs(o)/3);S+=g;O+=g*o}
+        if(S>12)P.push([u,c+O/S,Math.min(S,150)])}
+      let A=P;for(let k=0;k<4&&A.length>=K*.35;k++){let n=0,X=0,Y=0,XX=0,XY=0;for(const[u,v,w]of A){n+=w;X+=w*u;Y+=w*v;XX+=w*u*u;XY+=w*u*v}const D=n*XX-X*X;if(D<1e-6)break;const m=(n*XY-X*Y)/D,c=(Y-m*X)/n;
+        if(Math.abs(c-bs)<2.5&&Math.abs(c+m-be)<2.5){bs=c;be=c+m}const lim=Math.max(k<1?1.5:.8,1.6*Math.sqrt(A.reduce((s,[u,v])=>s+(v-c-m*u)**2,0)/A.length));A=P.filter(([u,v])=>Math.abs(v-c-m*u)<lim)}}
     const P=t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],c=P(.04),z=P(.96);lines.push([[c[0]+nx*bs,c[1]+ny*bs],[z[0]+nx*be,z[1]+ny*be]])}
   const out=q.map((p,i)=>{const [a,b]=lines[(i+3)%4],[c,e]=lines[i],x=b[0]-a[0],y=b[1]-a[1],u=e[0]-c[0],v=e[1]-c[1],k=x*v-y*u;if(Math.abs(k)<1e-6)return p;const t=((c[0]-a[0])*v-(c[1]-a[1])*u)/k,r=[a[0]+x*t,a[1]+y*t];return Math.hypot(r[0]-p[0],r[1]-p[1])<R*2.5?r:p});
   return convex(out)?out:q}
@@ -43,12 +49,16 @@ const box=(q,m,w,h)=>{const X=q.map(p=>p[0]),Y=q.map(p=>p[1]),a=Math.min(...X),b
 // 반환값: 0~1 좌표의 네 모서리(왼쪽 위부터 시계 방향) 또는 null
 // prev: 직전 프레임에서 찾은 위치. 그 주변만 확대해 보면 더 빠르고 정확하다. 가끔은 전체를 다시 봐서 엉뚱한 곳에 묶이지 않게 한다
 let turn=0;
+const gap=(a,b)=>Math.max(...a.map((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])));
 async function findQuad(d,w,h,prev){
-  const x=await ready;let r=null,pass=PASS;
-  if(prev&&++turn%8){r=look(x,d,w,h,box(prev.map(p=>[p[0]*w,p[1]*h]),.25,w,h));if(!r.ok||r.score<.6)r=null;else pass=[]}
-  if(!r)r=look(x,d,w,h,[0,0,w,h]);
-  if(!r.ok||r.score<.5)return null;
-  for(const m of pass){const n=look(x,d,w,h,box(r.q,m,w,h));if(n.ok&&n.score>.5)r=n}
+  const x=await ready;let r=null;const all=[0,0,w,h],size=Math.max(w,h);
+  if(prev){const p=prev.map(p=>[p[0]*w,p[1]*h]);r=look(x,d,w,h,box(p,.25,w,h));if(!r.ok||r.score<.6)r=null;
+    // 가끔 전체를 다시 보지만, 정말 다른 곳을 가리킬 때만 바꾼다 (매번 바꿔 끼우면 테두리가 튄다)
+    else if(++turn%10===0){const f=look(x,d,w,h,all);if(f.ok&&f.score>.7&&gap(f.q,r.q)>size*.07&&area(f.q)>area(r.q)*1.15)r=null}
+    // 움직임이 작으면 직전 위치에서 경계를 이어 간다
+    if(r&&gap(p,r.q)<size*.02)r={...r,q:p.map((v,i)=>[v[0]*.7+r.q[i][0]*.3,v[1]*.7+r.q[i][1]*.3])}}
+  if(!r){r=look(x,d,w,h,all);if(!r.ok||r.score<.5)return null;
+    for(const m of PASS){const n=look(x,d,w,h,box(r.q,m,w,h));if(n.ok&&n.score>.5)r=n}}
   const q=refine(d,w,h,r.q);
   return q.map(p=>[p[0]/w,p[1]/h].map(v=>v<.008?0:v>.992?1:v))}
 onmessage=async e=>{const{id,data,w,h,prev}=e.data;let q=null,err;const t=performance.now();try{q=await findQuad(data,w,h,prev)}catch(x){err=String(x);console.error(x)}postMessage({id,q,err,ms:performance.now()-t})};

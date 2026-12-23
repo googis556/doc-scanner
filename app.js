@@ -23,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='7',jobs=new Map();let brain=null,jobId=0;
+const VER='8',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -169,7 +169,7 @@ function drop(){clearTimeout(spareT);spare?.getTracks().forEach(t=>t.stop());spa
 function park(st){drop();if(!st||st.getVideoTracks()[0]?.readyState!=='live')return;st.getVideoTracks()[0].enabled=false;spare=st;spareT=setTimeout(drop,60000)}
 function reuse(){const st=spare,t=st?.getVideoTracks()[0];clearTimeout(spareT);spare=null;if(t?.readyState!=='live')return null;t.enabled=true;return st}
 async function openCam(){
-  if(busy||cam)return;const me=cam={goal:null,view:null,seen:0,wait:false,cost:0,n:0};$('camera').hidden=false;$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
+  if(busy||cam)return;const me=cam={goal:null,view:null,seen:0,cost:0,n:0,past:[],ring:[],lag:50,shown:null};$('camera').hidden=false;$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('no camera api');
     const st=reuse()||await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:canShoot?1920:3840},height:{ideal:canShoot?1440:2160},frameRate:{ideal:30}}});
@@ -177,40 +177,68 @@ async function openCam(){
     me.stream=st;vid.srcObject=st;await vid.play();if(cam!==me)return;
     $('snap').disabled=false;next(me);frame(me);
   }catch(e){if(cam!==me)return;console.warn(e);stop(me);$('camhint').textContent=e.name==='NotAllowedError'?'카메라 사용이 허용되지 않았습니다. 브라우저 설정에서 허용하거나 아래 기본 카메라를 쓰세요.':'이 화면에서는 카메라를 켤 수 없습니다. 아래 기본 카메라를 쓰세요.'}}
-function stop(me){clearTimeout(me.timer);cancelAnimationFrame(me.raf);me.stream?.getTracks().forEach(t=>t.stop());vid.srcObject=null}
+function stop(me){clearTimeout(me.timer);cancelAnimationFrame(me.raf);me.stream?.getTracks().forEach(t=>t.stop());vid.srcObject=null;me.ring.forEach(f=>free(f.c));me.ring=[];$('live').style.visibility='hidden'}
 function closeCam(keep){if(!cam)return;if(keep===true){park(cam.stream);cam.stream=null}stop(cam);cam=null;$('camera').hidden=true}
-// 새 화면이 들어올 때마다 분석한다 (이전 분석이 끝난 뒤에만)
-function next(me){if(cam!==me)return;if(vid.requestVideoFrameCallback)vid.requestVideoFrameCallback(()=>look(me));else me.timer=setTimeout(look,33,me)}
+// 새 화면이 들어올 때마다 잠깐 보관하고, 앞의 분석이 끝났으면 그 화면을 분석한다
+function next(me){if(cam!==me)return;if(vid.requestVideoFrameCallback)vid.requestVideoFrameCallback(()=>grab(me));else me.timer=setTimeout(grab,33,me)}
+function grab(me){if(cam!==me)return;next(me);if(!vid.videoWidth||vid.readyState<2||vid.paused||document.hidden)return;
+  const W=vid.videoWidth,H=vid.videoHeight,s=Math.min(1,1280/Math.max(W,H)),w=Math.round(W*s),h=Math.round(H*s),now=performance.now();
+  if(me.ring[0]&&me.ring[0].c.width!==w){me.ring.forEach(f=>free(f.c));me.ring=[];me.shown=null} // 휴대폰을 돌렸을 때
+  let f;if(me.ring.length>8){f=me.ring.reduce((a,b)=>b!==me.shown&&(a===me.shown||b.t<a.t)?b:a)}else{f={c:mk(w,h)};me.ring.push(f)}
+  f.c.getContext('2d').drawImage(vid,0,0,w,h);f.t=now;if(!me.busy)look(me,f)}
 const mid=mk(1,1),small=mk(1,1),mg=mid.getContext('2d'),sg=small.getContext('2d',{willReadFrequently:true});
-function sample(){ // 캔버스를 재사용해 매 프레임 부담을 줄인다
-  const W=vid.videoWidth,H=vid.videoHeight,s=384/Math.max(W,H),w=Math.round(W*s),h=Math.round(H*s);
+function sample(c){ // 캔버스를 재사용해 매 프레임 부담을 줄인다
+  const s=384/Math.max(c.width,c.height),w=Math.round(c.width*s),h=Math.round(c.height*s);
   if(small.width!==w||small.height!==h){small.width=w;small.height=h;mid.width=w*2;mid.height=h*2}
-  mg.drawImage(vid,0,0,w*2,h*2);sg.drawImage(mid,0,0,w,h);return{data:sg.getImageData(0,0,w,h).data,w,h}}
-async function look(me){if(cam!==me)return;
-  if(!vid.videoWidth||vid.readyState<2||vid.paused){me.timer=setTimeout(next,60,me);return}
-  const t=performance.now(),img=sample();me.cost+=performance.now()-t;
+  mg.drawImage(c,0,0,w*2,h*2);sg.drawImage(mid,0,0,w,h);return{data:sg.getImageData(0,0,w,h).data,w,h}}
+async function look(me,f){me.busy=true;const shot=f.t;try{
+  const t=performance.now(),img=sample(f.c);me.cost+=performance.now()-t;
   // 화면을 읽는 데만 오래 걸리는 기기에서는 영상 해상도를 낮춘다
   if(++me.n===40&&me.cost/40>18)me.stream.getVideoTracks()[0].applyConstraints({width:{ideal:1920},height:{ideal:1080}}).catch(()=>{});
-  const r=await locate(img,me.goal);if(cam!==me)return;
-  if(r.err==='worker'&&(me.fail=(me.fail||0)+1)>3){$('camhint').textContent='자동 인식을 불러오지 못했습니다. 찍은 뒤 모서리를 직접 맞춰 주세요.';return}
-  found(me,r.q);next(me)}
-function found(me,q){const now=performance.now();
-  if(q){if(me.goal)q=align(q,me.goal);const far=me.goal?gap(q,me.goal):0;
-    // 갑자기 멀리 튀면 두 번 연속 같은 곳일 때만 옮긴다
-    if(!me.goal||far<.15||(me.maybe&&gap(align(q,me.maybe),me.maybe)<.06)){me.goal=q;me.maybe=null;me.seen=now;if(!me.view)me.view=q.map(p=>p.slice())}else me.maybe=q}
-  const on=now-me.seen<450&&!!me.goal;if(!on)me.goal=me.view=null;$('trace').style.opacity=on?1:0;
+  const r=await locate(img,me.track);if(cam!==me)return;
+  if(r.err==='worker'&&(me.fail=(me.fail||0)+1)>3){me.off=true;me.goal=me.view=null;$('trace').style.opacity=0;$('camhint').textContent='자동 인식을 불러오지 못했습니다. 찍은 뒤 모서리를 직접 맞춰 주세요.';return}
+  show(me,r.q,shot);me.busy=false}catch(e){console.error(e);me.busy=false}}
+/* 추적 */
+// 네 점이 함께 움직이면 손떨림이나 이동이니 바로 따라가고, 점마다 따로 떨리면 측정 오차이니 눌러 준다
+function found(me,q,now,shot=now){
+  if(q){const old=me.track;if(old)q=align(q,old);const far=old?gap(q,old):0;
+    if(!old||far<.15||(me.maybe&&gap(align(q,me.maybe),me.maybe)<.06)){
+      me.maybe=null;me.seen=now;me.track=q;
+      const dt=me.goal?(shot-me.at)/1000:0;
+      if(!me.goal||far>=.15||dt>.3){me.goal=q.map(p=>p.slice());me.vel=[0,0];me.lean=q.map(()=>[0,0]);if(!me.view||far>=.15)me.view=q.map(p=>p.slice())}
+      else if(dt>0){const D=q.map((p,i)=>[p[0]-me.goal[i][0]-me.vel[0]*dt,p[1]-me.goal[i][1]-me.vel[1]*dt]),mean=[0,1].map(a=>D.reduce((s,p)=>s+p[a],0)/4),m=Math.hypot(...mean);
+        const a=Math.min(.95,.7+m*200),b=.5*a*a/(2-a)/dt;
+        me.goal.forEach((p,i)=>{const e=[D[i][0]-mean[0],D[i][1]-mean[1]],l=me.lean[i];l[0]+=(e[0]-l[0])*.35;l[1]+=(e[1]-l[1])*.35; // 한쪽으로 계속 치우칠 때만 모양을 바꾼다
+          const c=Math.min(.8,.1+Math.hypot(...l)*110);for(const k of[0,1])p[k]+=me.vel[k]*dt+a*mean[k]+c*e[k]});
+        for(const k of[0,1])me.vel[k]=(me.vel[k]+b*mean[k])*.96}
+      me.at=shot}else me.maybe=q}
+  if(now-me.seen>=450)me.goal=me.view=me.track=null;
+  me.past.push({t:shot,q:me.goal&&me.goal.map(p=>p.slice())});if(me.past.length>8)me.past.shift();
+  const z=me.past.at(-2),L=Math.min(200,now-shot+Math.max(0,z?shot-z.t-34:0));me.lag+=(L-me.lag)*(L>me.lag?.3:.03)}
+// 분석이 끝난 화면을 그 화면의 테두리와 짝지어 보여 준다. 지금 보여 줄 화면을 고르고, 그 시각의 테두리를 돌려준다
+function pick(me,now){const end=me.past.at(-1)?.t??-1,T=Math.min(end,now-me.lag-8);let f=null;for(const r of me.ring)if(r.t<=T&&(!f||r.t>f.t))f=r;if(f&&(!me.shown||f.t>me.shown.t))me.shown=f;return me.shown}
+function quadAt(me,t){let a=null,b=null;for(const p of me.past){if(p.t<=t)a=p;else if(!b)b=p}a=a||b;if(!a?.q)return null;if(!b?.q||b===a||gap(a.q,b.q)>.15)return a.q;const u=(t-a.t)/(b.t-a.t);return a.q.map((p,i)=>[p[0]+(b.q[i][0]-p[0])*u,p[1]+(b.q[i][1]-p[1])*u])}
+function step(me,now,dt){if(!me.goal)return;
+  const v=Math.hypot(...me.vel),lead=Math.min(90,now-me.at)/1000*Math.max(0,Math.min(1,(v-.01)/.03)),T=me.goal.map(p=>[p[0]+me.vel[0]*lead,p[1]+me.vel[1]*lead]); // 분석하는 동안 움직였을 만큼 앞서 그린다
+  const k=calm?1:1-Math.exp(-dt/(gap(me.view,T)>.03?22:30));me.view.forEach((p,i)=>{p[0]+=(T[i][0]-p[0])*k;p[1]+=(T[i][1]-p[1])*k})}
+/* 추적 끝 */
+function show(me,q,shot){found(me,q,performance.now(),shot);const on=!!me.goal;$('trace').style.opacity=on?1:0;
   const t=on?'문서를 찾았습니다. 버튼을 눌러 찍으세요.':'문서 전체가 보이게 비춰 주세요.';if($('camhint').textContent!==t)$('camhint').textContent=t}
-function frame(me,last=performance.now()){if(cam!==me)return;const w=vid.videoWidth,h=vid.videoHeight,now=performance.now();
-  if(me.goal&&w){const g=gap(me.view,me.goal),f=Math.min(.85,.12+g*14),k=calm?1:1-Math.pow(1-f,(now-last)/16.7); // 가만히 있을 땐 떨림을 눌러 주고, 움직이면 바로 따라간다
-    me.view.forEach((p,i)=>{p[0]+=(me.goal[i][0]-p[0])*k;p[1]+=(me.goal[i][1]-p[1])*k});
-    const d='M'+me.view.map(p=>(p[0]*w).toFixed(1)+' '+(p[1]*h).toFixed(1)).join('L')+'Z';if(me.w!==w||me.h!==h){me.w=w;me.h=h;$('trace').setAttribute('viewBox',`0 0 ${w} ${h}`)}$('line').setAttribute('d',d)}
-  me.raf=requestAnimationFrame(()=>frame(me,now))}
+const live=$('live'),lg=live.getContext('2d',{alpha:false});
+function frame(me,last=performance.now()){if(cam!==me)return;const now=performance.now();me.raf=requestAnimationFrame(()=>frame(me,now));
+  // 분석이 너무 느린 기기에서는 화면이 늦어지지 않게 카메라 영상을 그대로 보여 준다
+  if(me.lag>190)me.direct=true;const paired=!me.off&&!me.direct,f=paired?pick(me,now):null;
+  if(f&&f.t!==me.drawn){me.drawn=f.t;if(live.width!==f.c.width||live.height!==f.c.height){live.width=f.c.width;live.height=f.c.height}lg.drawImage(f.c,0,0)}
+  live.style.visibility=f?'visible':'hidden';
+  let v=null;if(f)v=quadAt(me,f.t);else if(!paired&&me.goal){step(me,now,now-last);v=me.view}
+  if(!v)return;const w=vid.videoWidth,h=vid.videoHeight;if(me.w!==w||me.h!==h){me.w=w;me.h=h;$('trace').setAttribute('viewBox',`0 0 ${w} ${h}`)}
+  $('line').setAttribute('d','M'+v.map(p=>(p[0]*w).toFixed(1)+' '+(p[1]*h).toFixed(1)).join('L')+'Z')}
 // 고화질 사진을 지원하는 기기는 사진으로, 아니면 영상의 현재 화면으로 찍는다
 async function still(me){if(!canShoot)return null;try{const b=await Promise.race([new ImageCapture(me.stream.getVideoTracks()[0]).takePhoto(),new Promise((_,no)=>setTimeout(no,3500,Error('timeout')))]);return await load(b)}catch(e){console.warn(e);return null}}
 $('shoot').onclick=openCam;$('camclose').onclick=()=>closeCam();
 $('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth)return;busy=true;$('snap').disabled=true;
-  try{const live=me.goal&&order(me.goal),shot=await still(me);let src=shot;if(!src){const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}vid.pause();$('camhint').textContent='처리 중…';
-    let q=await detect(src);if(!shot&&live&&(!q||gap(align(q,live),live)>.08))q=live; // 화면에 보이던 테두리를 우선한다
+  try{const seen=me.goal&&order(me.goal),shot=await still(me);let src=shot;if(!src){const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}vid.pause();$('camhint').textContent='처리 중…';
+    let q=await detect(src);if(!shot&&seen&&(!q||gap(align(q,seen),seen)>.08))q=seen; // 화면에 보이던 테두리를 우선한다
     const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:prefer,rot:0};closeCam(true);open(p,src,true)}
   catch(e){console.error(e);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false}};
 // 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
