@@ -23,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='10',jobs=new Map();let brain=null,jobId=0;
+const VER='11',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -372,10 +372,23 @@ function pdf(list,paper){
   const x=len,n=off.length;put(`xref\n0 ${n}\n0000000000 65535 f \n`+off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<</Size ${n}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
   return new Blob(parts,{type:'application/pdf'})}
 const now=new Date(),day=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(x=>String(x).padStart(2,'0')).join('-');$('name').value='스캔 '+day;
-const make=()=>new File([pdf(pages,$('paper').value)],($('name').value.replace(/\.pdf$/i,'').replace(/[\\/:*?"<>|]/g,' ').trim()||'스캔')+'.pdf',{type:'application/pdf'});
-$('save').onclick=()=>{if(busy||!pages.length)return;const f=make(),a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);say('PDF를 내려받습니다.')};
-try{$('share').hidden=!navigator.canShare?.({files:[new File(['x'],'a.pdf',{type:'application/pdf'})]})}catch{}
-$('share').onclick=async()=>{if(busy||!pages.length)return;busy=true;try{await navigator.share({files:[make()]})}catch(e){if(e.name!=='AbortError'){console.error(e);say('공유하지 못했습니다. PDF 저장을 눌러 주세요.')}}finally{busy=false}};
+/* ---- 저장과 공유 (PDF 한 개 또는 쪽마다 JPG 한 장) ---- */
+const isJpg=()=>$('fjpg').checked,kind=()=>isJpg()?'JPG':'PDF';
+function make(){const n=$('name').value.replace(/\.(pdf|jpe?g)$/i,'').replace(/[\\/:*?"<>|]/g,' ').trim()||'스캔';
+  if(!isJpg())return[new File([pdf(pages,$('paper').value)],n+'.pdf',{type:'application/pdf'})];
+  const w=String(pages.length).length;return pages.map((p,i)=>new File([p.blob],n+(pages.length>1?'-'+String(i+1).padStart(w,'0'):'')+'.jpg',{type:'image/jpeg'}))}
+const canShare=jpg=>{try{return!!navigator.canShare?.({files:[jpg?new File(['x'],'a.jpg',{type:'image/jpeg'}):new File(['x'],'a.pdf',{type:'application/pdf'})]})}catch{return false}};
+const touch=matchMedia('(pointer: coarse)').matches;
+function format(){const j=isJpg(),s=canShare(j);$('share').hidden=!s;$('share').textContent=kind()+' 공유하기';$('save').textContent=kind()+' 저장';$('paperbox').hidden=j;$('jpgnote').hidden=!(j&&s&&touch);try{localStorage.format=kind()}catch{}}
+try{if(localStorage.format==='JPG')$('fjpg').checked=true}catch{}
+$('fpdf').onchange=$('fjpg').onchange=format;format();
+async function send(){if(busy||!pages.length)return;busy=true;try{await navigator.share({files:make()})}catch(e){if(e.name!=='AbortError'){console.error(e);say(`공유하지 못했습니다. ${isJpg()&&pages.length>1?'PDF로 바꿔서 공유해 보세요.':kind()+' 저장을 눌러 주세요.'}`)}}finally{busy=false}}
+$('share').onclick=send;
+$('save').onclick=async()=>{if(busy||!pages.length)return;
+  // 휴대폰은 여러 파일을 잇달아 내려받지 못하는 경우가 많아, 공유 창에서 한꺼번에 저장하게 한다
+  if(isJpg()&&pages.length>1&&touch&&canShare(true))return send();
+  busy=true;try{const F=make();for(const[i,f]of F.entries()){if(i)await new Promise(k=>setTimeout(k,350));const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+    say(F.length>1?`JPG ${F.length}장을 내려받습니다.`:kind()+'를 내려받습니다.')}finally{busy=false}};
 $('clear').onclick=()=>{if(busy)return;drop();const old=pages;pages=[];draw();say('스캔한 내용을 지웠습니다.','되돌리기',()=>{pages=old.concat(pages);draw()})};
 
 /* ---- 설치, 오프라인 ---- */

@@ -60,10 +60,14 @@ main{max-width:960px;margin:auto;padding:24px 20px 60px}
 #msg span{flex:1}#msg button{background:none;color:#ffb08f;border-color:#5662a8}
 @media(max-width:600px){#hero:not(.mini)>div{grid-template-columns:minmax(0,1fr);gap:18px}#hero svg{max-width:270px;margin:auto}#hero .acts .btn,#hero .acts button{flex:1 1 140px}.save{grid-template-columns:minmax(0,1fr)}}
 #share:not([hidden])+#save{background:var(--bg);border-color:var(--line);color:inherit;font-size:16px;min-height:46px}
+#fmt{grid-column:1/-1;border:0;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:0}#fmt legend{font-size:14px;color:var(--sub);padding:0;margin-bottom:4px}
+#fmt input{position:absolute;opacity:0;width:1px;height:1px}#fmt label{display:grid;place-items:center;min-height:46px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:16px;font-weight:600;cursor:pointer}#fmt label:first-of-type{border-radius:10px 0 0 10px}#fmt label:last-of-type{border-radius:0 10px 10px 0;border-left:0}
+#fmt input:checked+label{background:#2342c8;border-color:#2342c8;color:#fff}#fmt input:focus-visible+label{outline:3px solid var(--go);outline-offset:2px}
+#jpgnote{grid-column:1/-1;margin:0;font-size:14px;color:var(--sub);text-align:center}.save [hidden]{display:none}
 #inst{margin-top:18px}
 </style></head><body>
 <header id="hero"><div>
-<div><h1>내 문서 스캐너</h1><p>문서를 찍으면 모서리를 찾아 반듯하게 펴고, 그림자를 지워 PDF로 묶습니다.</p>
+<div><h1>내 문서 스캐너</h1><p>문서를 찍으면 모서리를 찾아 반듯하게 펴고, 그림자를 지워 PDF나 JPG로 저장합니다.</p>
 <div class="acts">
 <input class="file" type="file" id="cam" accept="image/*" capture="environment"><button class="go" id="shoot">문서 찍기</button>
 <input class="file" type="file" id="pick" accept="image/*" multiple><label class="btn" for="pick">사진에서 고르기</label></div></div>
@@ -71,9 +75,10 @@ main{max-width:960px;margin:auto;padding:24px 20px 60px}
 </div></header>
 <main>
 <section id="doc" hidden><div class="top"><h2 id="count"></h2><button id="clear">새 문서</button></div><ul id="list"></ul>
-<div class="save"><label>파일 이름<input type="text" id="name" maxlength="80" autocomplete="off"></label>
-<label>용지<select id="paper"><option value="a4">A4에 맞춤</option><option value="fit">문서 크기 그대로</option></select></label>
-<button class="go" id="share" hidden>PDF 공유하기</button><button class="go" id="save">PDF 저장</button></div></section>
+<div class="save"><fieldset id="fmt"><legend>파일 형식</legend><input type="radio" name="fmt" id="fpdf" checked><label for="fpdf">PDF</label><input type="radio" name="fmt" id="fjpg"><label for="fjpg">JPG</label></fieldset>
+<label>파일 이름<input type="text" id="name" maxlength="80" autocomplete="off"></label>
+<label id="paperbox">용지<select id="paper"><option value="a4">A4에 맞춤</option><option value="fit">문서 크기 그대로</option></select></label>
+<button class="go" id="share" hidden>PDF 공유하기</button><button class="go" id="save">PDF 저장</button><p id="jpgnote" hidden>공유 창에서 ‘이미지 저장’을 누르면 사진 앱에 들어갑니다.</p></div></section>
 <div id="inst" hidden><button id="install" hidden>홈 화면에 설치</button><p class="note" id="ios" hidden>아이폰에서는 사파리의 공유 버튼을 누르고 ‘홈 화면에 추가’를 고르면 앱처럼 쓸 수 있습니다.</p></div>
 <p class="note">사진은 이 기기 안에서만 처리하며, 외부 서버로 보내는 연결은 막아 두었습니다. 작업 중인 스캔은 이 기기에만 남아 있고, ‘새 문서’를 누르면 지워집니다.</p>
 </main>
@@ -87,4 +92,4 @@ main{max-width:960px;margin:auto;padding:24px 20px 60px}
 <div><select id="mode" aria-label="보정 방식"><option value="color">컬러 (그림자 제거)</option><option value="bw">흑백 (그림자 제거)</option><option value="raw">보정 없음</option></select><button id="rot">90° 회전</button><button id="full">사진 전체</button></div>
 <div><button id="cancel">취소</button><button class="go" id="ok">완료</button></div></div></div>
 <div id="msg" role="status" hidden><span></span><button hidden></button></div>
-<script src="app.js?v=10"></script></body></html>
+<script src="app.js?v=11"></script></body></html>
