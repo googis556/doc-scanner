@@ -23,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='9',jobs=new Map();let brain=null,jobId=0;
+const VER='10',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -43,9 +43,9 @@ function outSize(q){ // 펼친 뒤의 크기
 
 /* ---- 가장자리 배경 자르기 ---- */
 // 네 변(위, 오른쪽, 아래, 왼쪽)을 따라가며, 바깥 배경색이 안쪽으로 얼마나 들어와 있는지 잰다. 확실하지 않은 곳은 -1
-function rims(S,sw,sh,q,W,H){
+function rims(S,sw,sh,q,W,H,map){
   const m=homography(W,H,q),M=Math.min(W,H),K=160,st=Math.max(1,M/450),lim=Math.round(M*.05/st),from=Math.round(M*.008/st),to=Math.round(M*.034/st),i0=Math.round(M*.055/st),i1=Math.round(M*.095/st);
-  const px=(X,Y)=>{const z=m[6]*X+m[7]*Y+1,x=(m[0]*X+m[1]*Y+m[2])/z-.5,y=(m[3]*X+m[4]*Y+m[5])/z-.5;if(!(x>=0&&y>=0&&x<sw-1&&y<sh-1))return null;const p=(Math.round(y)*sw+Math.round(x))*4;return[S[p],S[p+1],S[p+2]]};
+  const px=(X,Y)=>{let x,y;if(map){[x,y]=map(X,Y);x-=.5;y-=.5}else{const z=m[6]*X+m[7]*Y+1;x=(m[0]*X+m[1]*Y+m[2])/z-.5;y=(m[3]*X+m[4]*Y+m[5])/z-.5}if(!(x>=0&&y>=0&&x<sw-1&&y<sh-1))return null;const p=(Math.round(y)*sw+Math.round(x))*4;return[S[p],S[p+1],S[p+2]]};
   const mid=a=>[0,1,2].map(k=>a.map(c=>c[k]).sort((x,y)=>x-y)[a.length>>1]),far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
   return[0,1,2,3].map(e=>{const D=[];for(let i=0;i<K;i++){const t=(i+.5)/K;
       const at=o=>{o*=st;return e===0?px(t*W,o):e===1?px(W-o,t*H):e===2?px(t*W,H-o):px(o,t*H)};
@@ -67,17 +67,94 @@ function tidy(S,sw,sh,q){ // 배경이 들어온 만큼 네 변을 안쪽으로 
   return[X(T,Lf),X(T,Rr),X(Bt,Rr),X(Bt,Lf)].map(([x,y])=>{const z=m[6]*x+m[7]*y+1;return[(m[0]*x+m[1]*y+m[2])/z,(m[3]*x+m[4]*y+m[5])/z]})}
 function whiten(c,R){ // 휜 종이 옆에 남은 틈을 하얗게 메운다
   const W=c.width,H=c.height,g=c.getContext('2d');g.fillStyle='#fff';
-  R.forEach((D,e)=>{const n=D.length,L=e%2?H:W,w=Math.ceil(L/n)+1;D.forEach((v,i)=>{const a=Math.max(v,D[i-1]??-1,D[i+1]??-1);if(a<1)return;const d=a+2,x=i*L/n;if(e===0)g.fillRect(x,0,w,d);else if(e===1)g.fillRect(W-d,x,d,w);else if(e===2)g.fillRect(x,H-d,w,d);else g.fillRect(0,x,d,w)})})}
+  R.forEach((D,e)=>{const n=D.length;if(!n)return;const L=e%2?H:W,w=Math.ceil(L/n)+1;D.forEach((v,i)=>{const a=Math.max(v,D[i-1]??-1,D[i+1]??-1);if(a<1)return;const d=a+2,x=i*L/n;if(e===0)g.fillRect(x,0,w,d);else if(e===1)g.fillRect(W-d,x,d,w);else if(e===2)g.fillRect(x,H-d,w,d);else g.fillRect(0,x,d,w)})})}
+
+/* ---- 휜 종이 펴기 ---- */
+// 네 변(위, 오른쪽, 아래, 왼쪽)을 따라 실제 종이 테두리 곡선을 읽는다.
+// 반환: 변마다 { at(t): 직선에서 안쪽으로 떨어진 거리(px), 바깥쪽이면 음수 }. 확실하지 않은 변은 null
+function curves(S,sw,sh,q,W,H){
+  const m=homography(W,H,q),M=Math.min(W,H),st=Math.max(1,M/450),R=Math.round(M*.11/st),N=2*R+1,K=110,PAD=8;
+  return[0,1,2,3].map(e=>{const G=new Float32Array(K*N),L=N+2*PAD,c=new Float32Array(L*3);let blank=0;
+    for(let i=0;i<K;i++){const t=.015+.97*i/(K-1);let bad=false;
+      for(let a=0;a<L;a++){const o=(a-PAD-R)*st;let r=0,g=0,b=0,n=0;
+        for(let k=-1;k<=1;k++){const s=t+k*.0022,X=e===0||e===2?s*W:e===1?W-o:o,Y=e===0?o:e===2?H-o:s*H,z=m[6]*X+m[7]*Y+1,x=Math.round((m[0]*X+m[1]*Y+m[2])/z-.5),y=Math.round((m[3]*X+m[4]*Y+m[5])/z-.5);
+          if(x<0||y<0||x>=sw||y>=sh)continue;const p=(y*sw+x)*4;r+=S[p];g+=S[p+1];b+=S[p+2];n++}
+        if(n){c[a*3]=Math.log(r/n+14)*100;c[a*3+1]=Math.log(g/n+14)*100;c[a*3+2]=Math.log(b/n+14)*100}else c[a*3]=NaN}
+      // 경계다움: 바로 옆의 뚜렷한 변화 + 안팎 몇 픽셀 평균의 차이 (가는 인쇄선은 두 번째 값이 작다)
+      for(let a=0;a<N;a++){const p=a+PAD;let near=0,wide=0;for(let k=0;k<3;k++){near=Math.max(near,Math.abs(c[(p+1)*3+k]-c[(p-1)*3+k]));let A=0,B=0;for(let d=2;d<=PAD-1;d++){A+=c[(p-d)*3+k];B+=c[(p+d)*3+k]}wide=Math.max(wide,Math.abs(A-B)/(PAD-2))}
+        const v=Math.min(near,25)+Math.min(wide,30);G[i*N+a]=v>=0?v:0;if(!(v>=0)&&a===R)bad=true}
+      if(bad)blank++}
+    if(blank>K*.15)return null; // 사진 끝에 걸린 변
+    // 끊기지 않고 이어지는 가장 그럴듯한 선을 찾는다 (동적 계획법)
+    const C=new Float32Array(K*N),B=new Int8Array(K*N);
+    for(let i=0;i<K;i++){const room=(M*.015+M*.11*Math.sin(Math.PI*i/(K-1)))/st;for(let a=0;a<N;a++){const o=Math.abs(a-R);G[i*N+a]-=o>room?(o-room)*4+12:o/room*12}} // 양 끝은 모서리에 묶고 가운데는 휠 여유를 준다
+    for(let a=0;a<N;a++)C[a]=G[a];
+    for(let i=1;i<K;i++)for(let a=0;a<N;a++){let v=-1e9,w=0;for(let d=-2;d<=2;d++){const p=a+d;if(p<0||p>=N)continue;const z=C[(i-1)*N+p]-Math.abs(d)*4;if(z>v){v=z;w=d}}C[i*N+a]=v+G[i*N+a];B[i*N+a]=w}
+    let a=0;for(let k=1;k<N;k++)if(C[(K-1)*N+k]>C[(K-1)*N+a])a=k;
+    const P=new Array(K);for(let i=K-1;i>=0;i--){P[i]=[2*i/(K-1)-1,(a-R)*st,G[i*N+a]];a+=B[i*N+a]}
+    // 부드러운 곡선(4차식)으로 맞추고, 튀는 점은 뺀다
+    let A=P.filter(p=>p[2]>10),f=null;if(A.length<K*.6)return null;
+    for(let k=0;k<5;k++){f=fit(A,4);if(!f)return null;const lim=Math.max(1.5*st,M*(k<2?.006:.0035)),B=P.filter(p=>p[2]>10&&Math.abs(p[1]-f(p[0]))<lim);if(B.length<K*.55)return null;A=B}
+    let gapMax=0,last=-1;for(const p of A){gapMax=Math.max(gapMax,p[0]-last);last=p[0]}if(Math.max(gapMax,1-last)>.45)return null; // 한쪽이 통째로 안 보이면 믿지 않는다
+    return u=>f(Math.max(-1,Math.min(1,2*(u-.015)/.97-1)))})}
+function fit(P,n){const N=n+1,A=Array.from({length:N},()=>new Float64Array(N+1));for(const[x,y]of P){const v=[1];for(let k=1;k<N;k++)v.push(v[k-1]*x);for(let i=0;i<N;i++){for(let j=0;j<N;j++)A[i][j]+=v[i]*v[j];A[i][N]+=v[i]*y}}
+  for(let i=0;i<N;i++)A[i][i]+=i>2?.3:1e-6; // 끝이 출렁이지 않게
+  for(let i=0;i<N;i++){let p=i;for(let k=i+1;k<N;k++)if(Math.abs(A[k][i])>Math.abs(A[p][i]))p=k;[A[i],A[p]]=[A[p],A[i]];if(Math.abs(A[i][i])<1e-9)return null;for(let k=0;k<N;k++)if(k!==i){const z=A[k][i]/A[i][i];for(let j=i;j<=N;j++)A[k][j]-=z*A[i][j]}}
+  const c=A.map((r,i)=>r[N]/r[i]);return x=>{let s=0;for(let i=N-1;i>=0;i--)s=s*x+c[i];return s}}
+
+// 네 곡선에 맞는 "3D로 휜 종이"를 구한다. 종이는 늘어나지 않고 한 방향으로만 말린다고 본다
+// 값: 회전 3, 이동 2, 거리(log), 말린 방향, 말린 모양 3, 가로세로비(log), 화각(log)
+function curl(E,W,H,m,sw,sh){
+  const inv=(([a,b,c,d,e,f,g,h])=>{const A=e-f*h,B=c*h-b,C=b*f-c*e,D=f*g-d,F=a-c*g,G=c*d-a*f,I=d*h-e*g,J=b*g-a*h,K=a*e-b*d;return(x,y)=>{const z=I*x+J*y+K;return[(A*x+B*y+C)/z,(D*x+F*y+G)/z]}})(m);
+  const diag=Math.hypot(sw,sh),M=Math.min(W,H),cx=sw/2,cy=sh/2,asp0=Math.log(H/W);
+  const shape=p=>{const[rx,ry,rz,tx,ty,ld,a,c2,c3,c4,la,lf]=p,f=diag*.75*Math.exp(lf),D=Math.exp(ld),ca=Math.cos(a),sa=Math.sin(a),as=Math.exp(la),cX=Math.cos(rx),sX=Math.sin(rx),cY=Math.cos(ry),sY=Math.sin(ry),cZ=Math.cos(rz),sZ=Math.sin(rz);
+    return(u,v)=>{let x=u-.5,y=(v-.5)*as;const s=x*ca+y*sa,s2=s*s,z=s2*(c2+s*(c3+s*c4));
+      // 말린 만큼 줄어드는 길이: 기울기 제곱의 적분 / 2
+      const d=-.5*s*s2*(4*c2*c2/3+s*(3*c2*c3+s*((9*c3*c3+16*c2*c4)/5+s*(4*c3*c4+s*16*c4*c4/7))));x+=d*ca;y+=d*sa;
+      let X=x*cZ-y*sZ,Y=x*sZ+y*cZ,Z=z;const Y2=Y*cX-Z*sX;Z=Y*sX+Z*cX;const X2=X*cY+Z*sY;Z=-X*sY+Z*cY;const w=f/(D-Z);return[cx+(X2+tx)*w,cy+(Y2+ty)*w]}};
+  const n=17,pts=[];for(let e=0;e<4;e++)if(E[e])for(let i=0;i<n;i++){const t=(i+.25)/(n-.5);pts.push(e===0?[t,0,0]:e===1?[1,t,1]:e===2?[t,1,2]:[0,t,3])}
+  const loose=[];E.forEach((f,e)=>{if(!f)loose.push([[0,0],[1,0],[1,1],[0,1]][e],[[1,0],[1,1],[0,1],[0,0]][e])});
+  const res=p=>{const g=shape(p),r=[];for(const[u,v,e]of pts){const P=g(u,v),[X,Y]=inv(P[0],P[1]);r.push((e===0?Y-E[e](X/W):e===1?W-X-E[e](Y/H):e===2?H-Y-E[e](X/W):X-E[e](Y/H))/M*100)}
+    for(const[u,v]of loose){const P=g(u,v),[X,Y]=inv(P[0],P[1]);r.push((X-u*W)/M*30,(Y-v*H)/M*30)} // 못 읽은 변은 모서리만 느슨하게 맞춘다
+    r.push(p[7]*1.2,p[8]*1.2,p[9]*1.2,(p[10]-asp0)*4,p[11]*3,p[0]*.15,p[1]*.15);return r}; // 뒤쪽은 과한 해를 막는 약한 제약
+  const cost=r=>r.reduce((s,v)=>s+v*v,0);
+  const solve=(p,free,it)=>{let r=res(p),c=cost(r),l=.01;for(let k=0;k<it;k++){const J=free.map(i=>{const q=p.slice(),h=1e-4;q[i]+=h;const z=res(q);return z.map((v,a)=>(v-r[a])/h)}),N=free.length,A=J.map(a=>{const o=J.map(b=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s});let s=0;for(let i=0;i<a.length;i++)s-=a[i]*r[i];o.push(s);return o});let ok=false;
+      for(let t=0;t<6&&!ok;t++){const B=A.map((a,i)=>{const b=a.slice();b[i]=b[i]*(1+l)+1e-9;return b});for(let i=0;i<N;i++){const z=B[i][i];for(let k=0;k<N;k++)if(k!==i){const w=B[k][i]/z;for(let j=i;j<=N;j++)B[k][j]-=w*B[i][j]}}
+        const q=p.slice();free.forEach((v,i)=>q[v]+=B[i][N]/B[i][i]);const z=res(q),d=cost(z);if(d<c){const gain=(c-d)/c;p=q;r=z;c=d;l=Math.max(1e-6,l*.3);ok=true;if(gain<1e-4)k=it}else l*=6}
+      if(!ok)break}return{p,c,r}};
+  const C=[[0,0],[W,0],[W,H],[0,H]].map(([x,y])=>{const z=m[6]*x+m[7]*y+1;return[(m[0]*x+m[1]*y+m[2])/z,(m[3]*x+m[4]*y+m[5])/z]}),wid=(dist(C[0],C[1])+dist(C[3],C[2]))/2,f=diag*.75,D=f/wid,ox=(C[0][0]+C[1][0]+C[2][0]+C[3][0])/4,oy=(C[0][1]+C[1][1]+C[2][1]+C[3][1])/4;
+  const base=[0,0,Math.atan2(C[1][1]-C[0][1],C[1][0]-C[0][0]),(ox-cx)/f*D,(oy-cy)/f*D,Math.log(D),0,0,0,0,asp0,0],pose=[0,1,2,3,4,5,10,11],all=[0,1,2,3,4,5,6,7,8,9,10,11];
+  let flat=null;for(const[a,b]of[[.3,.3],[-.3,.3],[.3,-.3],[-.3,-.3]]){const q=base.slice();q[0]=a;q[1]=b;const s=solve(q,pose,12);if(!flat||s.c<flat.c)flat=s}
+  let best=flat;const T=[];for(let k=0;k<4;k++)for(const z of[.25,-.25]){const q=flat.p.slice();q[6]=k*Math.PI/4;q[7]=z;T.push(solve(q,all,6))}
+  T.sort((a,b)=>a.c-b.c);for(const t of T.slice(0,3)){const s=solve(t.p,all,30);if(s.c<best.c)best=s}
+  const err=Math.sqrt(cost(best.r.slice(0,pts.length))/pts.length);return{map:shape(best.p),err,p:best.p,flat:Math.sqrt(cost(flat.r.slice(0,pts.length))/pts.length)}}
 
 function warp(src,quad,clean){
-  const sw=src.width,sh=src.height,S=src.getContext('2d').getImageData(0,0,sw,sh).data;let q=quad.map(p=>[p[0]*sw,p[1]*sh]),rim=null;
-  if(clean){const t=tidy(S,sw,sh,q);if(convex(t.map(p=>[p[0]/sw,p[1]/sh])))q=t}
-  const[W,H]=outSize(q);if(clean)rim=rims(S,sw,sh,q,W,H);
-  const m=homography(W,H,q),out=mk(W,H),g=out.getContext('2d'),im=g.createImageData(W,H),D=im.data;
-  for(let y=0,o=0;y<H;y++)for(let x=0;x<W;x++,o+=4){const X=x+.5,Y=y+.5,z=m[6]*X+m[7]*Y+1;
-    const fx=Math.min(sw-1.001,Math.max(0,(m[0]*X+m[1]*Y+m[2])/z-.5)),fy=Math.min(sh-1.001,Math.max(0,(m[3]*X+m[4]*Y+m[5])/z-.5)),ix=fx|0,iy=fy|0,u=fx-ix,t=fy-iy,i=(iy*sw+ix)*4,j=i+sw*4;
-    for(let c=0;c<3;c++)D[o+c]=(S[i+c]*(1-u)+S[i+4+c]*u)*(1-t)+(S[j+c]*(1-u)+S[j+4+c]*u)*t;D[o+3]=255}
-  g.putImageData(im,0,0);return{c:out,rim}}
+  const sw=src.width,sh=src.height,S=src.getContext('2d').getImageData(0,0,sw,sh).data;let q=quad.map(p=>[p[0]*sw,p[1]*sh]),rim=null,E=null,fit3=null;
+  let[W,H]=outSize(q),m=homography(W,H,q);
+  if(clean){E=curves(S,sw,sh,q,W,H);
+    if(!E.every(Boolean)){const t=tidy(S,sw,sh,q);if(convex(t.map(p=>[p[0]/sw,p[1]/sh]))){q=t;[W,H]=outSize(q);m=homography(W,H,q);E=curves(S,sw,sh,q,W,H)}} // 못 읽은 변이 있으면 배경부터 잘라 내고 다시 읽는다
+    if(!E.some(Boolean))E=null}
+  const pt=(X,Y)=>{const z=m[6]*X+m[7]*Y+1;return[(m[0]*X+m[1]*Y+m[2])/z,(m[3]*X+m[4]*Y+m[5])/z]};
+  let map=pt;const inset=Math.min(W,H)*.0022;
+  if(E){const f=E.map(f=>f?u=>f(u)+inset:()=>0);
+    // 기본: 네 곡선 사이를 고르게 채운다. 휜 정도가 반대쪽 변으로 갈수록 줄어든다
+    map=(x,y)=>{const u=x/W,v=y/H;return pt(x+(1-u)*f[3](v)-u*f[1](v),y+(1-v)*f[0](u)-v*f[2](u))};
+    // 네 변을 모두 읽었고 눈에 띄게 휘었으면 3D 모양으로 편다
+    // 한 변이 나머지와 어긋나면(다른 종이의 끝 등) 그 변을 빼고 다시 맞춘다. 세 변만 있어도 모양을 구할 수 있다
+    const good=E.filter(Boolean).length;if(good>2){fit3=curl(E,W,H,m,sw,sh);
+      if(good===4&&fit3.err>.3){let b=null,k=-1;for(let e=0;e<4;e++){const z=curl(E.map((f,i)=>i===e?null:f),W,H,m,sw,sh);if(!b||z.err<b.err){b=z;k=e}}if(b.err<fit3.err*.35){fit3=b;E[k]=null}}
+      if(fit3.err<.3&&fit3.flat>.32&&fit3.err<fit3.flat*.4){const a=inset/W,b=inset/H,g=fit3.map;map=(x,y)=>g(a+x/W*(1-2*a),b+y/H*(1-2*b));fit3.on=true}}}
+  // 촘촘한 격자에서만 위치를 계산하고 그 사이는 이어서 채운다
+  const out=mk(W,H),g=out.getContext('2d'),im=g.createImageData(W,H),D=im.data,step=16,gx=Math.ceil(W/step)+1,gy=Math.ceil(H/step)+1,P=new Float32Array(gx*gy*2);
+  for(let y=0;y<gy;y++)for(let x=0;x<gx;x++){const p=map(x*step,y*step);P[(y*gx+x)*2]=p[0]-.5;P[(y*gx+x)*2+1]=p[1]-.5}
+  for(let y=0,o=0;y<H;y++){const v=(y+.5)/step,j0=v|0,b=v-j0;for(let x=0;x<W;x++,o+=4){const u=(x+.5)/step,i0=u|0,a=u-i0,k=(j0*gx+i0)*2,l=k+gx*2;
+    const X=(P[k]*(1-a)+P[k+2]*a)*(1-b)+(P[l]*(1-a)+P[l+2]*a)*b,Y=(P[k+1]*(1-a)+P[k+3]*a)*(1-b)+(P[l+1]*(1-a)+P[l+3]*a)*b;
+    const fx=Math.min(sw-1.001,Math.max(0,X)),fy=Math.min(sh-1.001,Math.max(0,Y)),ix=fx|0,iy=fy|0,s=fx-ix,t=fy-iy,i=(iy*sw+ix)*4,j=i+sw*4;
+    for(let c=0;c<3;c++)D[o+c]=(S[i+c]*(1-s)+S[i+4+c]*s)*(1-t)+(S[j+c]*(1-s)+S[j+4+c]*s)*t;D[o+3]=255}}
+  // 편 다음에도 배경이 조금 남은 곳만 메운다
+  if(clean)rim=rims(S,sw,sh,q,W,H,map);
+  g.putImageData(im,0,0);return{c:out,rim,map,E,fit3}}
 
 /* ---- 그림자 제거: 글자를 지운 "빈 종이의 밝기"를 추정해 나눈다 ---- */
 function enhance(c,mode){
