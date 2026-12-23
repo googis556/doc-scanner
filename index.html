@@ -53,6 +53,13 @@ main{max-width:960px;margin:auto;padding:24px 20px 60px}
 #camrow{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;padding:10px 16px 22px}
 #camrow>:not(#snap){background:none;border-color:#5662a8;justify-self:center;font-size:15px}
 #snap{width:76px;height:76px;border-radius:50%;padding:0;background:var(--go);border:5px solid #fff;box-shadow:inset 0 0 0 4px #0b0f26}#snap:active{transform:scale(.94)}
+#camrow>#camclose.go{background:var(--go);border-color:var(--go)}#side>*{background:none;border-color:#5662a8;font-size:15px}#side #last{padding:3px;width:58px;height:68px;border-color:#fff;background:#fff}#last img{width:100%;height:100%;object-fit:contain}
+#viewer{position:fixed;inset:0;background:#2a2f4d;color:#fff;display:flex;flex-direction:column;z-index:4}
+#vtop{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:10px 14px;background:#0b0f26}#vtop>span{justify-self:end;display:flex;gap:8px}#vtop button{background:none;border-color:#5662a8;justify-self:start}#vtop span button{width:46px;padding:0;font-size:24px;line-height:1}
+#sheet{flex:1;overflow:auto;display:flex;padding:14px;overscroll-behavior:contain}#sheet img{margin:auto;max-width:100%;max-height:100%;box-shadow:0 3px 18px #0008;cursor:zoom-in;background:#fff}#sheet.zoom img{max-width:none;max-height:none;width:260%;flex:none;cursor:zoom-out}
+#vbar{background:var(--bg);color:var(--ink);padding:12px 16px 18px}#vbar>div{display:flex;gap:8px;max-width:700px;margin:auto}#vbar>div>*{flex:1;padding-inline:6px}#warn{font-size:14px;text-align:center;margin-bottom:10px}
+#list .pic{position:relative}.chk{position:absolute;left:8px;right:8px;bottom:8px;background:var(--go);color:#1c0a02;border-radius:8px;font-size:13px;padding:3px}
+body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom:auto;top:76px}
 #bar{background:var(--bg);color:var(--ink);padding:12px 16px 18px;display:grid;gap:10px}
 #bar>div{display:flex;gap:8px;max-width:700px;width:100%;margin:auto}#bar>div>*{flex:1;padding-inline:6px}
 #hint{font-size:14px;color:var(--sub);text-align:center}
@@ -85,11 +92,15 @@ main{max-width:960px;margin:auto;padding:24px 20px 60px}
 <div id="camera" role="dialog" aria-modal="true" aria-label="문서 촬영" hidden>
 <div id="view"><video id="vid" playsinline muted></video><canvas id="live" aria-hidden="true"></canvas><svg id="trace" aria-hidden="true"><path id="line"/></svg></div>
 <p id="camhint" role="status"></p>
-<div id="camrow"><button id="camclose">닫기</button><button id="snap" aria-label="찍기"></button><label class="btn" for="cam">기본 카메라</label></div></div>
+<div id="camrow"><button id="camclose">닫기</button><button id="snap" aria-label="찍기"></button><div id="side"><label class="btn" id="camfile" for="cam">기본 카메라</label><button id="last" aria-label="방금 찍은 결과 보기" hidden><img alt=""></button></div></div></div>
+<div id="viewer" role="dialog" aria-modal="true" aria-label="스캔 결과" hidden>
+<div id="vtop"><button id="shut">닫기</button><b id="where" role="status"></b><span><button id="prev" aria-label="이전 쪽">‹</button><button id="next" aria-label="다음 쪽">›</button></span></div>
+<div id="sheet"><img id="pageimg" alt=""></div>
+<div id="vbar"><p id="warn" hidden>모서리를 찾지 못한 쪽입니다. 모서리를 수정하거나 다시 찍으세요.</p><div><button class="go" id="again">다시 찍기</button><button id="fix">모서리 수정</button><button id="drop">삭제</button></div></div></div>
 <div id="edit" role="dialog" aria-modal="true" aria-label="모서리 맞추기" hidden>
 <div id="stage"><canvas id="cv"></canvas><svg><polygon id="poly"/></svg><canvas id="lens" width="240" height="240" hidden></canvas></div>
 <div id="bar"><p id="hint"></p>
 <div><select id="mode" aria-label="보정 방식"><option value="color">컬러 (그림자 제거)</option><option value="bw">흑백 (그림자 제거)</option><option value="raw">보정 없음</option></select><button id="rot">90° 회전</button><button id="full">사진 전체</button></div>
 <div><button id="cancel">취소</button><button class="go" id="ok">완료</button></div></div></div>
 <div id="msg" role="status" hidden><span></span><button hidden></button></div>
-<script src="app.js?v=11"></script></body></html>
+<script src="app.js?v=12"></script></body></html>

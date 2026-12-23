@@ -23,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='11',jobs=new Map();let brain=null,jobId=0;
+const VER='12',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -219,19 +219,19 @@ async function restore(){let lost=0,old=[];
 const FULL=()=>[[0,0],[1,0],[1,1],[0,1]], INSET=()=>[[.06,.06],[.94,.06],[.94,.94],[.06,.94]];
 
 /* ---- 사진 받기 ---- */
-async function take(files){
+async function take(files,old){
   files=[...files];if(!files.length||busy)return;busy=true;let bad=0,miss=0;
   try{for(let i=0;i<files.length;i++){
     say(files.length>1?`${files.length}장 중 ${i+1}번째 처리 중…`:'문서 모서리를 찾는 중…');await tick();
     try{const src=await load(files[i]),q=await detect(src),p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:prefer,rot:0};
-      if(files.length===1){say('');open(p,src,true)}
-      else{if(!q){p.quad=FULL();miss++}await render(src,p);free(src);pages.push(p);draw()}
+      if(files.length===1&&!q&&!old){say('');open(p,src,true)}
+      else{if(!q){p.quad=FULL();miss++}await render(src,p);free(src);if(old)swap(old,p);else{pages.push(p);draw();if(files.length===1){say('');view(pages.length-1)}}}
     }catch(e){console.error(e);bad++}}
   }finally{busy=false}
   if(bad)say(`사진 ${bad}장을 열지 못했습니다. JPG나 PNG 사진으로 다시 시도하세요.`);
   else if(miss)say(`${miss}장은 모서리를 찾지 못해 사진 전체를 넣었습니다. 눌러서 직접 맞추세요.`);
   else if(files.length>1)say('')}
-for(const i of['cam','pick'])$(i).onchange=e=>{const f=[...e.target.files];e.target.value='';closeCam();take(f)};
+for(const i of['cam','pick'])$(i).onchange=e=>{const f=[...e.target.files];e.target.value='';const old=i==='cam'?cam?.redo:null;if(!f.length)return;closeCam();take(f,old)};
 
 /* ---- 카메라: 비추는 동안 문서 테두리를 따라가며 보여 준다 ---- */
 let cam=null; // {stream, goal: 찾은 위치, view: 화면에 그린 위치, seen: 마지막으로 찾은 시각}
@@ -245,8 +245,8 @@ let spare=null,spareT;
 function drop(){clearTimeout(spareT);spare?.getTracks().forEach(t=>t.stop());spare=null}
 function park(st){drop();if(!st||st.getVideoTracks()[0]?.readyState!=='live')return;st.getVideoTracks()[0].enabled=false;spare=st;spareT=setTimeout(drop,60000)}
 function reuse(){const st=spare,t=st?.getVideoTracks()[0];clearTimeout(spareT);spare=null;if(t?.readyState!=='live')return null;t.enabled=true;return st}
-async function openCam(){
-  if(busy||cam)return;const me=cam={goal:null,view:null,seen:0,cost:0,n:0,past:[],ring:[],lag:50,shown:null};$('camera').hidden=false;$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
+async function openCam(redo=null){
+  if(busy||cam)return;const me=cam={redo,shots:0,goal:null,view:null,seen:0,cost:0,n:0,past:[],ring:[],lag:50,shown:null};$('camera').hidden=false;camUI(me);$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('no camera api');
     const st=reuse()||await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:canShoot?1920:3840},height:{ideal:canShoot?1440:2160},frameRate:{ideal:30}}});
@@ -300,7 +300,7 @@ function step(me,now,dt){if(!me.goal)return;
   const k=calm?1:1-Math.exp(-dt/(gap(me.view,T)>.03?22:30));me.view.forEach((p,i)=>{p[0]+=(T[i][0]-p[0])*k;p[1]+=(T[i][1]-p[1])*k})}
 /* 추적 끝 */
 function show(me,q,shot){found(me,q,performance.now(),shot);const on=!!me.goal;$('trace').style.opacity=on?1:0;
-  const t=on?'문서를 찾았습니다. 버튼을 눌러 찍으세요.':'문서 전체가 보이게 비춰 주세요.';if($('camhint').textContent!==t)$('camhint').textContent=t}
+  const t=performance.now()<me.until?me.note:on?'문서를 찾았습니다. 버튼을 눌러 찍으세요.':'문서 전체가 보이게 비춰 주세요.';if($('camhint').textContent!==t)$('camhint').textContent=t}
 const live=$('live'),lg=live.getContext('2d',{alpha:false});
 function frame(me,last=performance.now()){if(cam!==me)return;const now=performance.now();me.raf=requestAnimationFrame(()=>frame(me,now));
   // 분석이 너무 느린 기기에서는 화면이 늦어지지 않게 카메라 영상을 그대로 보여 준다
@@ -311,15 +311,49 @@ function frame(me,last=performance.now()){if(cam!==me)return;const now=performan
   if(!v)return;const w=vid.videoWidth,h=vid.videoHeight;if(me.w!==w||me.h!==h){me.w=w;me.h=h;$('trace').setAttribute('viewBox',`0 0 ${w} ${h}`)}
   $('line').setAttribute('d','M'+v.map(p=>(p[0]*w).toFixed(1)+' '+(p[1]*h).toFixed(1)).join('L')+'Z')}
 // 고화질 사진을 지원하는 기기는 사진으로, 아니면 영상의 현재 화면으로 찍는다
-async function still(me){if(!canShoot)return null;try{const b=await Promise.race([new ImageCapture(me.stream.getVideoTracks()[0]).takePhoto(),new Promise((_,no)=>setTimeout(no,3500,Error('timeout')))]);return await load(b)}catch(e){console.warn(e);return null}}
-$('shoot').onclick=openCam;$('camclose').onclick=()=>closeCam();
-$('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth)return;busy=true;$('snap').disabled=true;
-  try{const seen=me.goal&&order(me.goal),shot=await still(me);let src=shot;if(!src){const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}vid.pause();$('camhint').textContent='처리 중…';
-    let q=await detect(src,Math.abs(src.width/src.height/(vid.videoWidth/vid.videoHeight)-1)<.02?seen:null);if(!shot&&seen&&(!q||gap(align(q,seen),seen)>.08))q=seen; // 화면에 보이던 테두리를 우선한다
-    const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:prefer,rot:0};closeCam(true);open(p,src,true)}
-  catch(e){console.error(e);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false}};
+async function still(me){if(!canShoot||me.plain)return null;try{const b=await Promise.race([new ImageCapture(me.stream.getVideoTracks()[0]).takePhoto(),new Promise((_,no)=>setTimeout(no,3500,Error('timeout')))]);return await load(b)}catch(e){console.warn(e);me.plain=true;return null}}
+function camUI(me){const n=me.shots;$('camclose').textContent=n?`완료 ${n}장`:me.redo?'취소':'닫기';$('camclose').classList.toggle('go',!!n);if(me.last)$('last').firstChild.src=me.last.url;$('camfile').hidden=!!n;$('last').hidden=!me.last;$('snap').disabled=!me.stream||pending>1}
+function note(me,t){me.note=t;me.until=performance.now()+2200;$('camhint').textContent=t}
+$('shoot').onclick=()=>openCam();
+$('camclose').onclick=()=>{const me=cam;if(!me)return;closeCam(me.shots>0||!!me.redo);if(me.redo&&!me.done)view(pages.indexOf(me.redo));if(pending)say('마지막 장을 처리하는 중…')};
+$('last').onclick=()=>{const p=cam?.last;if(!p)return;closeCam(true);view(pages.indexOf(p))};
+// 찍은 사진은 뒤에서 차례로 처리하고, 카메라는 켜 둔 채 바로 다음 장을 찍게 한다
+let pending=0,work=Promise.resolve();
+$('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth||pending>1)return;busy=true;$('snap').disabled=true;let src;
+  try{const seen=me.goal&&order(me.goal),shot=await still(me);src=shot;
+    if(!src){if(cam!==me)return;const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}
+    const same=Math.abs(src.width/src.height/(vid.videoWidth/vid.videoHeight)-1)<.02;
+    if(!calm)$('view').animate([{opacity:.15},{opacity:1}],{duration:260});
+    me.shots++;pending++;if(me.redo){me.done=true;closeCam(true);say('처리 중…')}else{camUI(me);note(me,`${me.shots}장 찍었습니다. 다음 장을 비추세요.`)}
+    work=work.then(()=>develop(src,seen,same,!!shot,me))}
+  catch(e){console.error(e);if(src)free(src);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false;if(cam===me)camUI(me)}};
+async function develop(src,seen,same,shot,me){
+  try{await tick();let q=await detect(src,same?seen:null);if(!shot&&seen&&(!q||gap(align(q,seen),seen)>.08))q=seen; // 화면에 보이던 테두리를 우선한다
+    const p={id:++uid,photo:await jpg(src,.92),quad:q||FULL(),found:!!q,mode:prefer,rot:0};await tick();await render(src,p);
+    me.last=p;pending--;if(me.redo)swap(me.redo,p);else{pages.push(p);draw();if(cam===me){$('last').firstChild.src=p.url;if(!q)note(me,'모서리를 못 찾아 사진 전체를 넣었습니다.')}else if(!cam&&!pending)say('')}}
+  catch(e){console.error(e);pending--;me.shots=Math.max(0,me.shots-1);draw();say('한 장을 처리하지 못했습니다. 그 장만 다시 찍어 주세요.')}
+  finally{free(src);if(cam===me)camUI(me)}}
+function swap(old,p){const at=pages.indexOf(old);if(at>=0)pages[at]=p;else pages.push(p);draw();view(pages.indexOf(p));
+  say('새로 찍은 것으로 바꿨습니다.','되돌리기',()=>{const k=pages.indexOf(p);if(k<0)return;pages[k]=old;draw();if(seenAt>=0)view(k)})}
+const wip=()=>pending>0&&(say('아직 처리 중입니다. 잠시 뒤에 눌러 주세요.'),true);
 // 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
-let resume=false;document.addEventListener('visibilitychange',()=>{if(document.hidden){drop();if(cam&&!busy){closeCam();resume=true}}else if(resume){resume=false;openCam()}});
+let resume=null;document.addEventListener('visibilitychange',()=>{if(document.hidden){drop();if(cam&&!busy){resume={redo:cam.redo,shots:cam.shots,last:cam.last};closeCam()}}else if(resume){const k=resume;resume=null;openCam(k.redo);if(cam){Object.assign(cam,k);camUI(cam)}}});
+
+/* ---- 결과 보기 ---- */
+let seenAt=-1;
+function view(i){if(i<0||i>=pages.length)return shut();const p=pages[i];seenAt=i;$('sheet').classList.remove('zoom');$('pageimg').src=p.url;$('pageimg').alt=`${i+1}쪽 스캔 결과`;
+  $('where').textContent=`${i+1} / ${pages.length}쪽`;$('prev').disabled=!i;$('next').disabled=i===pages.length-1;$('warn').hidden=p.found!==false;if($('viewer').hidden){$('viewer').hidden=false;$('shut').focus({preventScroll:true})}}
+function shut(){seenAt=-1;$('viewer').hidden=true;$('pageimg').removeAttribute('src')}
+$('shut').onclick=shut;$('prev').onclick=()=>view(seenAt-1);$('next').onclick=()=>view(seenAt+1);
+// 눌러서 확대, 옆으로 밀어서 넘기기
+$('pageimg').onclick=e=>{const s=$('sheet'),b=e.target.getBoundingClientRect(),x=(e.clientX-b.left)/b.width,y=(e.clientY-b.top)/b.height;if(s.classList.toggle('zoom')){const m=e.target;s.scrollLeft=x*m.offsetWidth-s.clientWidth/2;s.scrollTop=y*m.offsetHeight-s.clientHeight/2}};
+let from=null;$('sheet').addEventListener('touchstart',e=>{from=e.touches.length===1&&!$('sheet').classList.contains('zoom')&&(visualViewport?.scale||1)<1.05?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
+$('sheet').addEventListener('touchend',e=>{if(!from)return;const t=e.changedTouches[0],x=t.clientX-from[0],y=t.clientY-from[1];from=null;if(Math.abs(x)<60||Math.abs(x)<Math.abs(y)*1.5)return;const k=seenAt+(x<0?1:-1);if(k>=0&&k<pages.length)view(k)},{passive:true});
+$('fix').onclick=()=>edit(pages[seenAt]);
+$('again').onclick=()=>{if(busy||wip())return;const p=pages[seenAt];say('');shut();openCam(p)};
+$('drop').onclick=()=>{if(busy)return;const i=seenAt;remove(i);if(pages.length)view(Math.min(i,pages.length-1));else shut()};
+function remove(i){const p=pages[i];pages.splice(i,1);draw();say(`${i+1}쪽을 삭제했습니다.`,'되돌리기',()=>{const k=Math.min(i,pages.length);pages.splice(k,0,p);draw();if(seenAt>=0)view(k)})}
+async function edit(p){if(busy||!p)return;busy=true;try{open(p,await load(p.photo),false)}catch(e){console.error(e);say('이 쪽을 열지 못했습니다. 다시 눌러 보고, 계속 안 되면 다시 찍어 주세요.')}finally{busy=false}}
 
 /* ---- 모서리 편집 ---- */
 const hs=['왼쪽 위','오른쪽 위','오른쪽 아래','왼쪽 아래'].map((t,i)=>{const b=document.createElement('button');b.className='h';b.setAttribute('aria-label',t+' 모서리, 방향키로 이동');$('stage').append(b);
@@ -344,19 +378,18 @@ $('rot').onclick=()=>{cur.rot=(cur.rot+1)%4;place()};
 $('full').onclick=()=>{cur.quad=FULL();place()};
 $('cancel').onclick=()=>{if(!busy)close()};
 $('ok').onclick=async()=>{if(busy||!cur)return;busy=true;$('ok').disabled=true;$('ok').textContent='처리 중…';await tick();
-  try{const{p,src,isNew}=cur;Object.assign(p,{quad:cur.quad,rot:cur.rot,mode:$('mode').value,found:true});await render(src,p);if(isNew){pages.push(p);prefer=p.mode==='raw'?'color':p.mode}close();draw()}
+  try{const{p,src,isNew}=cur;Object.assign(p,{quad:cur.quad,rot:cur.rot,mode:$('mode').value,found:true});await render(src,p);if(isNew){pages.push(p);prefer=p.mode==='raw'?'color':p.mode}close();draw();view(pages.indexOf(p))}
   catch(e){console.error(e);say('처리하지 못했습니다. 다시 눌러 보세요.')}
   finally{busy=false;$('ok').disabled=false;$('ok').textContent='완료'}};
 addEventListener('resize',layout);
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){if(cam)closeCam();else if(cur)close()}});
+addEventListener('keydown',e=>{if(busy)return;if(e.key==='Escape'){if(cam)$('camclose').click();else if(cur)close();else if(seenAt>=0)shut()}else if(seenAt>=0&&!cur&&!cam){const k=seenAt+({ArrowLeft:-1,ArrowRight:1}[e.key]||0);if(k!==seenAt&&k>=0&&k<pages.length)view(k)}});
 
 /* ---- 목록 ---- */
-function draw(){store();$('doc').hidden=!pages.length;$('hero').classList.toggle('mini',!!pages.length);$('count').textContent=`${pages.length}쪽`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
-  $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="edit" data-i="${i}" aria-label="${i+1}쪽 편집"><img src="${p.url}" alt=""></button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">삭제</button></div></li>`).join('')}
+function draw(){store();$('doc').hidden=!pages.length;$('hero').classList.toggle('mini',!!pages.length);$('count').textContent=`${pages.length}쪽${pending?' (처리 중…)':''}`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
+  $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="view" data-i="${i}" aria-label="${i+1}쪽 크게 보기"><img src="${p.url}" alt="">${p.found===false?'<span class="chk">모서리 확인</span>':''}</button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">삭제</button></div></li>`).join('')}
 $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;const i=+b.dataset.i,a=b.dataset.a,p=pages[i];
-  if(a==='edit'){busy=true;try{open(p,await load(p.photo),false)}catch(e){console.error(e);say('이 쪽을 열지 못했습니다. 다시 눌러 보고, 계속 안 되면 다시 찍어 주세요.')}finally{busy=false}return}
-  if(a==='del'){pages.splice(i,1);say(`${i+1}쪽을 삭제했습니다.`,'되돌리기',()=>{pages.splice(Math.min(i,pages.length),0,p);draw()})}
-  else{const j=i+(a==='up'?-1:1);[pages[i],pages[j]]=[pages[j],pages[i]]}draw()};
+  if(a==='view')return view(i);if(a==='del')return remove(i);
+  {const j=i+(a==='up'?-1:1);[pages[i],pages[j]]=[pages[j],pages[i]]}draw()};
 
 /* ---- PDF 만들기 ---- */
 function pdf(list,paper){
@@ -382,14 +415,14 @@ const touch=matchMedia('(pointer: coarse)').matches;
 function format(){const j=isJpg(),s=canShare(j);$('share').hidden=!s;$('share').textContent=kind()+' 공유하기';$('save').textContent=kind()+' 저장';$('paperbox').hidden=j;$('jpgnote').hidden=!(j&&s&&touch);try{localStorage.format=kind()}catch{}}
 try{if(localStorage.format==='JPG')$('fjpg').checked=true}catch{}
 $('fpdf').onchange=$('fjpg').onchange=format;format();
-async function send(){if(busy||!pages.length)return;busy=true;try{await navigator.share({files:make()})}catch(e){if(e.name!=='AbortError'){console.error(e);say(`공유하지 못했습니다. ${isJpg()&&pages.length>1?'PDF로 바꿔서 공유해 보세요.':kind()+' 저장을 눌러 주세요.'}`)}}finally{busy=false}}
+async function send(){if(busy||!pages.length||wip())return;busy=true;try{await navigator.share({files:make()})}catch(e){if(e.name!=='AbortError'){console.error(e);say(`공유하지 못했습니다. ${isJpg()&&pages.length>1?'PDF로 바꿔서 공유해 보세요.':kind()+' 저장을 눌러 주세요.'}`)}}finally{busy=false}}
 $('share').onclick=send;
-$('save').onclick=async()=>{if(busy||!pages.length)return;
+$('save').onclick=async()=>{if(busy||!pages.length||wip())return;
   // 휴대폰은 여러 파일을 잇달아 내려받지 못하는 경우가 많아, 공유 창에서 한꺼번에 저장하게 한다
   if(isJpg()&&pages.length>1&&touch&&canShare(true))return send();
   busy=true;try{const F=make();for(const[i,f]of F.entries()){if(i)await new Promise(k=>setTimeout(k,350));const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
     say(F.length>1?`JPG ${F.length}장을 내려받습니다.`:kind()+'를 내려받습니다.')}finally{busy=false}};
-$('clear').onclick=()=>{if(busy)return;drop();const old=pages;pages=[];draw();say('스캔한 내용을 지웠습니다.','되돌리기',()=>{pages=old.concat(pages);draw()})};
+$('clear').onclick=()=>{if(busy||wip())return;drop();const old=pages;pages=[];draw();say('스캔한 내용을 지웠습니다.','되돌리기',()=>{pages=old.concat(pages);draw()})};
 
 /* ---- 설치, 오프라인 ---- */
 const app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
