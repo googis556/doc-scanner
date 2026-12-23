@@ -22,7 +22,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='3',jobs=new Map();let brain=null,jobId=0;
+const VER='4',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -95,17 +95,22 @@ const gap=(a,b)=>Math.max(...a.map((p,i)=>dist(p,b[i])));
 const align=(q,ref)=>[0,1,2,3].map(k=>q.slice(k).concat(q.slice(0,k))).sort((a,b)=>gap(a,ref)-gap(b,ref))[0]; // 꼭짓점 순서가 바뀌어 테두리가 빙글 도는 것을 막는다
 const order=q=>{let k=0;q.forEach((p,i)=>{if(p[0]+p[1]<q[k][0]+q[k][1])k=i});return q.slice(k).concat(q.slice(0,k))};
 const canShoot=typeof ImageCapture==='function'&&'takePhoto'in ImageCapture.prototype; // 있으면 고화질 사진을 따로 찍는다
+// 이어서 찍을 때 허용 창이 다시 뜨지 않게, 찍은 뒤 1분 동안만 카메라 연결을 쉬게 해 둔다
+let spare=null,spareT;
+function drop(){clearTimeout(spareT);spare?.getTracks().forEach(t=>t.stop());spare=null}
+function park(st){drop();if(!st||st.getVideoTracks()[0]?.readyState!=='live')return;st.getVideoTracks()[0].enabled=false;spare=st;spareT=setTimeout(drop,60000)}
+function reuse(){const st=spare,t=st?.getVideoTracks()[0];clearTimeout(spareT);spare=null;if(t?.readyState!=='live')return null;t.enabled=true;return st}
 async function openCam(){
   if(busy||cam)return;const me=cam={goal:null,view:null,seen:0,wait:false,cost:0,n:0};$('camera').hidden=false;$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('no camera api');
-    const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:canShoot?1920:3840},height:{ideal:canShoot?1440:2160},frameRate:{ideal:30}}});
+    const st=reuse()||await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:canShoot?1920:3840},height:{ideal:canShoot?1440:2160},frameRate:{ideal:30}}});
     if(cam!==me){st.getTracks().forEach(t=>t.stop());return}
     me.stream=st;vid.srcObject=st;await vid.play();if(cam!==me)return;
     $('snap').disabled=false;next(me);frame(me);
   }catch(e){if(cam!==me)return;console.warn(e);stop(me);$('camhint').textContent=e.name==='NotAllowedError'?'카메라 사용이 허용되지 않았습니다. 브라우저 설정에서 허용하거나 아래 기본 카메라를 쓰세요.':'이 화면에서는 카메라를 켤 수 없습니다. 아래 기본 카메라를 쓰세요.'}}
 function stop(me){clearTimeout(me.timer);cancelAnimationFrame(me.raf);me.stream?.getTracks().forEach(t=>t.stop());vid.srcObject=null}
-function closeCam(){if(!cam)return;stop(cam);cam=null;$('camera').hidden=true}
+function closeCam(keep){if(!cam)return;if(keep===true){park(cam.stream);cam.stream=null}stop(cam);cam=null;$('camera').hidden=true}
 // 새 화면이 들어올 때마다 분석한다 (이전 분석이 끝난 뒤에만)
 function next(me){if(cam!==me)return;if(vid.requestVideoFrameCallback)vid.requestVideoFrameCallback(()=>look(me));else me.timer=setTimeout(look,33,me)}
 const mid=mk(1,1),small=mk(1,1),mg=mid.getContext('2d'),sg=small.getContext('2d',{willReadFrequently:true});
@@ -134,14 +139,14 @@ function frame(me,last=performance.now()){if(cam!==me)return;const w=vid.videoWi
   me.raf=requestAnimationFrame(()=>frame(me,now))}
 // 고화질 사진을 지원하는 기기는 사진으로, 아니면 영상의 현재 화면으로 찍는다
 async function still(me){if(!canShoot)return null;try{const b=await Promise.race([new ImageCapture(me.stream.getVideoTracks()[0]).takePhoto(),new Promise((_,no)=>setTimeout(no,3500,Error('timeout')))]);return await load(b)}catch(e){console.warn(e);return null}}
-$('shoot').onclick=openCam;$('camclose').onclick=closeCam;
+$('shoot').onclick=openCam;$('camclose').onclick=()=>closeCam();
 $('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth)return;busy=true;$('snap').disabled=true;
   try{const live=me.goal&&order(me.goal),shot=await still(me);let src=shot;if(!src){const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}vid.pause();$('camhint').textContent='처리 중…';
     let q=await detect(src);if(!shot&&live&&(!q||gap(align(q,live),live)>.08))q=live; // 화면에 보이던 테두리를 우선한다
-    const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};closeCam();open(p,src,true)}
+    const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};closeCam(true);open(p,src,true)}
   catch(e){console.error(e);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false}};
 // 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
-let resume=false;document.addEventListener('visibilitychange',()=>{if(document.hidden){if(cam&&!busy){closeCam();resume=true}}else if(resume){resume=false;openCam()}});
+let resume=false;document.addEventListener('visibilitychange',()=>{if(document.hidden){drop();if(cam&&!busy){closeCam();resume=true}}else if(resume){resume=false;openCam()}});
 
 /* ---- 모서리 편집 ---- */
 const hs=['왼쪽 위','오른쪽 위','오른쪽 아래','왼쪽 아래'].map((t,i)=>{const b=document.createElement('button');b.className='h';b.setAttribute('aria-label',t+' 모서리, 방향키로 이동');$('stage').append(b);
@@ -198,7 +203,7 @@ const make=()=>new File([pdf(pages,$('paper').value)],($('name').value.replace(/
 $('save').onclick=()=>{if(busy||!pages.length)return;const f=make(),a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);say('PDF를 내려받습니다.')};
 try{$('share').hidden=!navigator.canShare?.({files:[new File(['x'],'a.pdf',{type:'application/pdf'})]})}catch{}
 $('share').onclick=async()=>{if(busy||!pages.length)return;busy=true;try{await navigator.share({files:[make()]})}catch(e){if(e.name!=='AbortError'){console.error(e);say('공유하지 못했습니다. PDF 저장을 눌러 주세요.')}}finally{busy=false}};
-$('clear').onclick=()=>{if(busy)return;const old=pages;pages=[];draw();say('스캔한 내용을 지웠습니다.','되돌리기',()=>{pages=old.concat(pages);draw()})};
+$('clear').onclick=()=>{if(busy)return;drop();const old=pages;pages=[];draw();say('스캔한 내용을 지웠습니다.','되돌리기',()=>{pages=old.concat(pages);draw()})};
 
 /* ---- 설치, 오프라인 ---- */
 const app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
