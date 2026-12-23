@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>내 문서 스캐너</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#2342c8">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="문서 스캐너">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1230);--ink:light-dark(#11183f,#eef0ff);--sub:light-dark(#525a80,#b1b8dc);--line:light-dark(#cdd2ea,#343c6b);--soft:light-dark(#eceffb,#1a2149);--blue:#2342c8;--go:#ff6b35}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;word-break:keep-all;overflow-x:clip}
+h1{font-size:clamp(32px,8vw,48px);line-height:1.1;margin:0 0 10px;letter-spacing:-.03em}
+h2{font-size:22px;margin:0}
+p{margin:0}
+button,.btn,select,input[type=text]{font:inherit;color:inherit;min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:8px 14px}
+button,.btn{font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+:focus-visible,input:focus-visible+.btn{outline:3px solid var(--go);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+.go{background:var(--go);border-color:var(--go);color:#1c0a02}
+.file{position:absolute;width:1px;height:1px;opacity:0}
+#hero{background:var(--blue);color:#fff;padding:28px 20px}
+#hero>div{max-width:920px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,300px);gap:28px;align-items:center}
+#hero svg{width:100%;display:block}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px;position:relative}
+#hero .btn:not(.go){background:transparent;border-color:#fff}
+#hero.mini svg,#hero.mini p{display:none}
+#hero.mini{padding-block:16px}#hero.mini h1{font-size:24px;margin:0}#hero.mini .acts{margin-top:10px}#hero.mini>div{grid-template-columns:minmax(0,1fr)}
+main{max-width:960px;margin:auto;padding:24px 20px 60px}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:18px;margin:18px 0 26px;padding:0;list-style:none}
+#list .pic{width:100%;height:200px;background:var(--soft);padding:8px;border:0}
+#list img{max-width:100%;max-height:100%;box-shadow:0 2px 8px #0005}
+.row{display:flex;gap:6px;margin-top:6px}.row button{flex:1;padding:4px;min-height:44px;font-size:14px}
+.top{display:flex;justify-content:space-between;align-items:center}
+.save{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;background:var(--soft);padding:18px;border-radius:14px}
+.save label{display:grid;gap:4px;font-size:14px;color:var(--sub)}.save label>*{color:var(--ink);font-size:16px;width:100%}
+.save button{grid-column:1/-1;min-height:54px;font-size:18px}
+.note{color:var(--sub);font-size:15px;margin-top:18px;max-width:42em}
+#edit{position:fixed;inset:0;background:#0b0f26;color:#fff;display:flex;flex-direction:column;z-index:5}
+#stage{flex:1;position:relative;overflow:hidden;touch-action:none;margin:26px}
+#stage canvas{position:absolute}#edit svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+#edit polygon{fill:#ff6b3522;stroke:var(--go);stroke-width:2.5}
+.h{position:absolute;width:48px;height:48px;min-height:0;margin:-24px 0 0 -24px;padding:0;border:0;background:none;touch-action:none}
+.h::after{content:"";width:22px;height:22px;border-radius:50%;border:3px solid #fff;background:#ff6b35aa;box-shadow:0 0 5px #000}
+#lens{position:absolute;width:120px;height:120px;border-radius:50%;border:3px solid #fff;pointer-events:none;z-index:2}
+#bar{background:var(--bg);color:var(--ink);padding:12px 16px 18px;display:grid;gap:10px}
+#bar>div{display:flex;gap:8px;max-width:700px;width:100%;margin:auto}#bar>div>*{flex:1;padding-inline:6px}
+#hint{font-size:14px;color:var(--sub);text-align:center}
+#msg{position:fixed;left:16px;right:16px;bottom:20px;margin:auto;max-width:460px;background:#11183f;color:#fff;border:1px solid #5662a8;border-radius:12px;padding:12px 16px;z-index:9;display:flex;align-items:center;gap:12px}
+#msg span{flex:1}#msg button{background:none;color:#ffb08f;border-color:#5662a8}
+@media(max-width:600px){#hero:not(.mini)>div{grid-template-columns:minmax(0,1fr);gap:18px}#hero svg{max-width:270px;margin:auto}#hero .acts .btn{flex:1 1 140px}.save{grid-template-columns:minmax(0,1fr)}}
+#share:not([hidden])+#save{background:var(--bg);border-color:var(--line);color:inherit;font-size:16px;min-height:46px}
+#inst{margin-top:18px}
+</style></head><body>
+<header id="hero"><div>
+<div><h1>내 문서 스캐너</h1><p>문서를 찍으면 모서리를 찾아 반듯하게 펴고, 그림자를 지워 PDF로 묶습니다.</p>
+<div class="acts">
+<input class="file" type="file" id="cam" accept="image/*" capture="environment"><label class="btn go" for="cam">문서 찍기</label>
+<input class="file" type="file" id="pick" accept="image/*" multiple><label class="btn" for="pick">사진에서 고르기</label></div></div>
+<svg viewBox="0 0 300 250" aria-hidden="true"><path d="M0 28 300 0V250H0Z" fill="#18309b"/><path d="M82 52 246 38 268 224 48 212Z" fill="#0d1c66"/><path d="M74 40 238 26 256 212 38 200Z" fill="#fff"/><path d="M238 26 256 212 170 207Z" fill="#dfe4fa"/><g stroke="#2342c8" stroke-width="7" stroke-linecap="round"><path d="M93 66 162 60" stroke-width="12"/><path d="M89 92 218 83M85 113 220 105M81 134 222 127M77 155 170 151"/></g><circle cx="207" cy="172" r="19" fill="none" stroke="#ff6b35" stroke-width="5"/><path d="M74 40 238 26 256 212 38 200Z" fill="none" stroke="#ff6b35" stroke-width="3"/><g fill="#ff6b35" stroke="#fff" stroke-width="3"><circle cx="74" cy="40" r="9"/><circle cx="238" cy="26" r="9"/><circle cx="256" cy="212" r="9"/><circle cx="38" cy="200" r="9"/></g></svg>
+</div></header>
+<main>
+<section id="doc" hidden><div class="top"><h2 id="count"></h2><button id="clear">새 문서</button></div><ul id="list"></ul>
+<div class="save"><label>파일 이름<input type="text" id="name" maxlength="80" autocomplete="off"></label>
+<label>용지<select id="paper"><option value="a4">A4에 맞춤</option><option value="fit">문서 크기 그대로</option></select></label>
+<button class="go" id="share" hidden>PDF 공유하기</button><button class="go" id="save">PDF 저장</button></div></section>
+<div id="inst" hidden><button id="install" hidden>홈 화면에 설치</button><p class="note" id="ios" hidden>아이폰에서는 사파리의 공유 버튼을 누르고 ‘홈 화면에 추가’를 고르면 앱처럼 쓸 수 있습니다.</p></div>
+<p class="note">사진은 이 기기 안에서만 처리하며, 외부 서버로 보내는 연결은 막아 두었습니다. 작업 중인 스캔은 이 기기에만 남아 있고, ‘새 문서’를 누르면 지워집니다.</p>
+</main>
+<div id="edit" role="dialog" aria-modal="true" aria-label="모서리 맞추기" hidden>
+<div id="stage"><canvas id="cv"></canvas><svg><polygon id="poly"/></svg><canvas id="lens" width="240" height="240" hidden></canvas></div>
+<div id="bar"><p id="hint"></p>
+<div><select id="mode" aria-label="보정 방식"><option value="color">컬러 보정</option><option value="bw">흑백 문서</option><option value="raw">보정 없음</option></select><button id="rot">90° 회전</button><button id="full">사진 전체</button></div>
+<div><button id="cancel">취소</button><button class="go" id="ok">완료</button></div></div></div>
+<div id="msg" role="status" hidden><span></span><button hidden></button></div>
+<script src="app.js"></script></body></html>
