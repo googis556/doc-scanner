@@ -23,13 +23,13 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='8',jobs=new Map();let brain=null,jobId=0;
+const VER='9',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
   b.onerror=e=>{console.error(e.message);b.terminate();if(brain===b)brain=null;for(const j of jobs.values())j({q:null,err:'worker'});jobs.clear()};return b}
 const locate=(img,prev)=>new Promise(ok=>{const id=++jobId;jobs.set(id,ok);wake().postMessage({id,...img,prev},[img.data.buffer])});
-async function detect(src){const r=await locate(shrink(src,src.width,src.height));if(r.err)console.warn(r.err);return r.q}
+async function detect(src,prev){const r=await locate(shrink(src,src.width,src.height),prev);if(r.err)console.warn(r.err);return r.q}
 
 /* ---- 원근 보정 ---- */
 function homography(W,H,q){ // 출력 (0..W,0..H) -> 원본 좌표
@@ -238,7 +238,7 @@ async function still(me){if(!canShoot)return null;try{const b=await Promise.race
 $('shoot').onclick=openCam;$('camclose').onclick=()=>closeCam();
 $('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth)return;busy=true;$('snap').disabled=true;
   try{const seen=me.goal&&order(me.goal),shot=await still(me);let src=shot;if(!src){const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}vid.pause();$('camhint').textContent='처리 중…';
-    let q=await detect(src);if(!shot&&seen&&(!q||gap(align(q,seen),seen)>.08))q=seen; // 화면에 보이던 테두리를 우선한다
+    let q=await detect(src,Math.abs(src.width/src.height/(vid.videoWidth/vid.videoHeight)-1)<.02?seen:null);if(!shot&&seen&&(!q||gap(align(q,seen),seen)>.08))q=seen; // 화면에 보이던 테두리를 우선한다
     const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:prefer,rot:0};closeCam(true);open(p,src,true)}
   catch(e){console.error(e);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false}};
 // 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
