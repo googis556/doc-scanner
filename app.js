@@ -17,69 +17,12 @@ async function load(blob){
   finally{URL.revokeObjectURL(u)}
 }
 
-/* ---- 모서리 찾기: 사진 속 직선을 모아, 네 변이 실제 경계선과 가장 잘 맞는 큰 사각형을 고른다 ---- */
-const area=q=>{let s=0;q.forEach((a,i)=>{const b=q[(i+1)%q.length];s+=a[0]*b[1]-b[0]*a[1]});return Math.abs(s)/2};
-function plausible(q){const s=q.map((p,i)=>dist(p,q[(i+1)%4]));if(Math.max(s[0]/s[2],s[2]/s[0],s[1]/s[3],s[3]/s[1])>1.8)return false;
-  return q.every((b,i)=>{const a=q[(i+3)%4],c=q[(i+1)%4];return Math.abs(((a[0]-b[0])*(c[0]-b[0])+(a[1]-b[1])*(c[1]-b[1]))/dist(a,b)/dist(b,c))<.5})}
-function order(q){const cx=q.reduce((s,p)=>s+p[0],0)/4,cy=q.reduce((s,p)=>s+p[1],0)/4;
-  q=q.slice().sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
-  let k=0;q.forEach((p,i)=>{if(p[0]+p[1]<q[k][0]+q[k][1])k=i});return q.slice(k).concat(q.slice(0,k))}
-// 직선은 [각도, 원점과의 거리] = x·cos + y·sin = r
-const meet=(l,m)=>{const a=Math.cos(l[0]),b=Math.sin(l[0]),c=Math.cos(m[0]),d=Math.sin(m[0]),k=a*d-b*c;return Math.abs(k)<.3?null:[(l[1]*d-m[1]*b)/k,(a*m[1]-c*l[1])/k]};
-function detect(src){
-  const s=360/Math.max(src.width,src.height),c=mk(src.width*s,src.height*s),w=c.width,h=c.height,n=w*h,g=c.getContext('2d',{willReadFrequently:true});
-  // 한 번에 줄이면 잡음이 남으므로 절반씩 줄인다
-  let t=src;while(t.width>w*2.2){const u=mk(t.width/2,t.height/2);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u}
-  g.drawImage(t,0,0,w,h);if(t!==src)free(t);
-  const d=g.getImageData(0,0,w,h).data;free(c);
-  // 로그 밝기를 쓰면 그늘진 쪽 경계도 같은 세기로 보인다
-  const P=[0,1,2].map(k=>{const a=new Float32Array(n),o=new Float32Array(n);for(let i=0;i<n;i++)a[i]=Math.log(d[i*4+k]+12)*100;
-    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const p=y*w+x;o[p]=(a[p-w-1]+a[p-w+1]+a[p+w-1]+a[p+w+1]+2*(a[p-w]+a[p+w]+a[p-1]+a[p+1])+4*a[p])/16}return o});
-  const G=new Float32Array(n),X=new Float32Array(n),Y=new Float32Array(n),hist=[];
-  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const p=y*w+x;let m=0;for(const a of P){const gx=a[p-w+1]-a[p-w-1]+2*(a[p+1]-a[p-1])+a[p+w+1]-a[p+w-1],gy=a[p+w-1]-a[p-w-1]+2*(a[p+w]-a[p-w])+a[p+w+1]-a[p-w+1],e=Math.hypot(gx,gy);if(e>m){m=e;X[p]=gx/e;Y[p]=gy/e}}G[p]=m;hist.push(m)}
-  hist.sort((a,b)=>a-b);const thr=Math.max(5,hist[hist.length>>1]*1.8);
-  // 경계선에 수직인 방향으로 가장 센 점만 남긴다
-  const E=[],on=new Uint8Array(n);for(let y=3;y<h-3;y++)for(let x=3;x<w-3;x++){const p=y*w+x;if(G[p]<thr)continue;const q=Math.round(Y[p])*w+Math.round(X[p]);if(G[p]>=G[p+q]&&G[p]>=G[p-q]){on[p]=1;E.push(p)}}
-  // 허프 변환
-  const NT=120,D=Math.ceil(Math.hypot(w,h)),NR=2*D+1,acc=new Float32Array(NT*NR),co=[],si=[];for(let i=0;i<NT;i++){co[i]=Math.cos(i*Math.PI/NT);si[i]=Math.sin(i*Math.PI/NT)}
-  for(const p of E){const x=p%w,y=(p-x)/w,a=Math.round(Math.atan2(Y[p],X[p])/Math.PI*NT);for(let k=-4;k<=4;k++){const i=((a+k)%NT+NT)%NT;acc[i*NR+Math.round(x*co[i]+y*si[i])+D]++}}
-  const pick=(ok,max)=>{const L=[],cand=[];for(let i=0;i<NT;i++)if(ok(i))for(let r=1;r<NR-1;r++){const v=acc[i*NR+r-1]+2*acc[i*NR+r]+acc[i*NR+r+1];if(v>h*.12)cand.push([v,i,r])}
-    cand.sort((a,b)=>b[0]-a[0]);for(const[v,i,r]of cand){if(L.length>=max)break;const l=[i*Math.PI/NT,r-D];
-      // 화면 안에서 거의 겹치는 직선은 하나만
-      if(L.every(m=>{const near=q=>{const a=Math.abs(co[i])>.7,f=(z,q)=>a?(z[1]-q*Math.sin(z[0]))/Math.cos(z[0]):(z[1]-q*Math.cos(z[0]))/Math.sin(z[0]);return Math.abs(f(l,q)-f(m,q))};const S=Math.abs(co[i])>.7?h:w;return near(S*.2)+near(S*.8)>7}))L.push(l)}return L};
-  const V=pick(i=>i<=NT*.27||i>=NT*.73,22),H=pick(i=>i>NT*.23&&i<NT*.77,22);
-  const rim=2.5;V.push([0,rim],[0,w-1-rim]);H.push([Math.PI/2,rim],[Math.PI/2,h-1-rim]);
-  // 한 변이 실제 경계선 위에 놓인 비율. 화면 가장자리에 걸린 변은 중간 점수
-  const cacheKey=(a,b)=>a[0].toFixed(1)+a[1].toFixed(1)+b[0].toFixed(1)+b[1].toFixed(1),cache=new Map(),power=new Map(); // power: 그 변의 평균 경계 세기
-  // (밝고 어두운 방향이 자꾸 뒤바뀌면 나무결 같은 무늬이므로 감점)
-  const side=(a,b)=>{const key=cacheKey(a,b);let v=cache.get(key);if(v!==undefined)return v;const L=dist(a,b),nx=(b[1]-a[1])/L,ny=(a[0]-b[0])/L,N=Math.max(8,Math.round(L/4));let hit=0,sum=0,cnt=0,flip=0,last=0,edge=0;
-    for(let i=0;i<N;i++){const u=(i+.5)/N,x=a[0]+(b[0]-a[0])*u,y=a[1]+(b[1]-a[1])*u;if(x<4||y<4||x>w-5||y>h-5){edge++;continue}
-      for(const o of[0,1,-1,2,-2]){const p=Math.round(y+ny*o)*w+Math.round(x+nx*o);const k=X[p]*nx+Y[p]*ny;if(on[p]&&Math.abs(k)>.9){const m=o>1||o<-1?.7:1;hit+=m;sum+=G[p];cnt++;if(last*k<0)flip++;last=k;break}}}
-    v=(hit-Math.max(0,flip-1)+edge*.45)/N;cache.set(key,v);power.set(key,cnt?sum/cnt:1e9);return v};
-  // 모서리 너머로도 경계선이 이어지면 종이 끝이 아니다
-  const beyond=(a,b,pw)=>{const L=dist(a,b),dx=(b[0]-a[0])/L,dy=(b[1]-a[1])/L,N=Math.max(6,Math.round(L*.1));let hit=0,m=0;
-    for(let i=0;i<N;i++){const x=b[0]+dx*(4+i),y=b[1]+dy*(4+i);if(x<4||y<4||x>w-5||y>h-5)break;m++;for(const o of[0,1,-1]){const p=Math.round(y+dx*o)*w+Math.round(x-dy*o);if(on[p]&&Math.abs(Y[p]*dx-X[p]*dy)>.9&&G[p]>pw*.5){hit++;break}}}
-    return m>4?hit/m:0};
-  let best=null;
-  for(let a=0;a<V.length;a++)for(let b=a+1;b<V.length;b++)for(let e=0;e<H.length;e++){const p1=meet(V[a],H[e]),p2=meet(V[b],H[e]);if(!p1||!p2||dist(p1,p2)<w*.18)continue;
-    if([p1,p2].some(p=>p[0]<-w*.08||p[1]<-h*.08||p[0]>w*1.08||p[1]>h*1.08))continue;const s1=side(p1,p2);if(s1<.35)continue;
-    for(let f=e+1;f<H.length;f++){const p3=meet(V[b],H[f]),p4=meet(V[a],H[f]);if(!p3||!p4)continue;const q=[p1,p2,p3,p4];
-      if([p3,p4].some(p=>p[0]<-w*.08||p[1]<-h*.08||p[0]>w*1.08||p[1]>h*1.08))continue;
-      const A=area(q)/n;if(A<.08||A>.985||!plausible(q))continue;
-      const z=[s1,side(p2,p3),side(p3,p4),side(p4,p1)],lo=Math.min(...z);if(lo<.35)continue;
-      let score=(z[0]+z[1]+z[2]+z[3])/4+.6*lo+.45*Math.sqrt(A);if(best&&score<=best.score)continue;
-      for(let i=0;i<4;i++){const u=q[i],v=q[(i+1)%4];pw=power.get(cacheKey(u,v));score-=.05*(beyond(u,v,pw)+beyond(v,u,pw))}
-      if(!best||score>best.score)best={score,q,lo,z}}}
-  if(!best||best.z.reduce((a,b)=>a+b)/4<.55)return null;
-  // 각 변을 가까운 경계점들에 다시 맞춰 정밀도를 높인다
-  let q=order(best.q);const fit=q.map((a,i)=>{const b=q[(i+1)%4],L=dist(a,b),nx=(b[1]-a[1])/L,ny=(a[0]-b[0])/L;let r0=a[0]*nx+a[1]*ny,sl=0;
-    for(const tol of[3.5,2]){let S=0,U=0,O=0,UU=0,UO=0;for(const p of E){const x=p%w,y=(p-x)/w,u=((x-a[0])*(b[0]-a[0])+(y-a[1])*(b[1]-a[1]))/L-L/2;if(Math.abs(u)>L*.47)continue;const o=x*nx+y*ny-r0;if(Math.abs(o-sl*u)>tol||Math.abs(X[p]*nx+Y[p]*ny)<.9)continue;S++;U+=u;O+=o;UU+=u*u;UO+=u*o}
-      if(S>L*.25){const k=S*UU-U*U;if(k>1){sl=(S*UO-U*O)/k;const c0=(O-sl*U)/S;r0+=c0}}}
-    // 중심점과 방향으로 되돌림
-    const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,off=r0-(mx*nx+my*ny),cx=mx+nx*off,cy=my+ny*off,dx=(b[0]-a[0])/L+nx*sl,dy=(b[1]-a[1])/L+ny*sl,th=Math.atan2(-dx,dy);return[th,cx*Math.cos(th)+cy*Math.sin(th)]});
-  const q2=[0,1,2,3].map(i=>meet(fit[(i+3)%4],fit[i]));if(q2.every((p,i)=>p&&dist(p,q[i])<9))q=q2;
-  const mx=q.reduce((s,p)=>s+p[0],0)/4,my=q.reduce((s,p)=>s+p[1],0)/4; // 배경이 남지 않게 살짝 안쪽으로
-  return q.map(p=>[(mx+(p[0]-mx)*.992+.5)/w,(my+(p[1]-my)*.992+.5)/h].map(v=>v<.012?0:v>.988?1:v))}
+/* ---- 모서리 찾기 (계산은 detect.js) ---- */
+function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절반씩 줄인다
+  const s=360/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
+  while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
+  g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
+function detect(src){const{data,w,h}=shrink(src,src.width,src.height);return findQuad(data,w,h)}
 
 /* ---- 원근 보정 ---- */
 function homography(W,H,q){ // 출력 (0..W,0..H) -> 원본 좌표
@@ -137,7 +80,47 @@ async function take(files){
   if(bad)say(`사진 ${bad}장을 열지 못했습니다. JPG나 PNG 사진으로 다시 시도하세요.`);
   else if(miss)say(`${miss}장은 모서리를 찾지 못해 사진 전체를 넣었습니다. 눌러서 직접 맞추세요.`);
   else if(files.length>1)say('')}
-for(const i of['cam','pick'])$(i).onchange=e=>{const f=[...e.target.files];e.target.value='';take(f)};
+for(const i of['cam','pick'])$(i).onchange=e=>{const f=[...e.target.files];e.target.value='';closeCam();take(f)};
+
+/* ---- 카메라: 비추는 동안 문서 테두리를 따라가며 보여 준다 ---- */
+let cam=null; // {stream, worker, goal: 찾은 위치, view: 화면에 그린 위치, seen: 마지막으로 찾은 시각}
+const vid=$('vid'),calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const gap=(a,b)=>Math.max(...a.map((p,i)=>dist(p,b[i])));
+const align=(q,ref)=>[0,1,2,3].map(k=>q.slice(k).concat(q.slice(0,k))).sort((a,b)=>gap(a,ref)-gap(b,ref))[0]; // 꼭짓점 순서가 바뀌어 테두리가 빙글 도는 것을 막는다
+async function openCam(){
+  if(busy||cam)return;const me=cam={goal:null,view:null,maybe:null,seen:0,wait:false};$('camera').hidden=false;$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});
+  try{
+    if(!navigator.mediaDevices?.getUserMedia)throw Error('no camera api');
+    const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+    if(cam!==me){st.getTracks().forEach(t=>t.stop());return}
+    me.stream=st;vid.srcObject=st;await vid.play();if(cam!==me)return;
+    me.worker=new Worker('detect.js?v=2');me.worker.onmessage=e=>{me.wait=false;found(me,e.data)};me.worker.onerror=e=>{console.error(e.message);me.wait=true};
+    $('snap').disabled=false;look(me);frame(me);
+  }catch(e){if(cam!==me)return;console.warn(e);stop(me);$('camhint').textContent=e.name==='NotAllowedError'?'카메라 사용이 허용되지 않았습니다. 브라우저 설정에서 허용하거나 아래 기본 카메라를 쓰세요.':'이 화면에서는 카메라를 켤 수 없습니다. 아래 기본 카메라를 쓰세요.'}}
+function stop(me){clearTimeout(me.timer);cancelAnimationFrame(me.raf);me.stream?.getTracks().forEach(t=>t.stop());me.worker?.terminate();vid.srcObject=null}
+function closeCam(){if(!cam)return;stop(cam);cam=null;$('camera').hidden=true}
+function look(me){if(cam!==me)return;
+  if(!me.wait&&vid.videoWidth&&vid.readyState>1){me.wait=true;const s=shrink(vid,vid.videoWidth,vid.videoHeight);me.worker.postMessage(s,[s.data.buffer])}
+  me.timer=setTimeout(look,30,me)}
+function found(me,q){if(cam!==me)return;const now=performance.now();
+  if(q){if(me.goal)q=align(q,me.goal);
+    // 갑자기 멀리 튀면 두 번 연속 같은 곳일 때만 옮긴다
+    if(!me.goal||gap(q,me.goal)<.12||(me.maybe&&gap(align(q,me.maybe),me.maybe)<.06)){me.goal=q;me.maybe=null;me.seen=now;if(!me.view)me.view=q.map(p=>p.slice())}else me.maybe=q}
+  const on=now-me.seen<700&&!!me.goal;if(!on)me.goal=me.view=null;$('trace').style.opacity=on?1:0;
+  const t=on?'문서를 찾았습니다. 버튼을 눌러 찍으세요.':'문서 전체가 보이게 비춰 주세요.';if($('camhint').textContent!==t)$('camhint').textContent=t}
+function frame(me){if(cam!==me)return;const w=vid.videoWidth,h=vid.videoHeight;
+  if(me.goal&&w){const k=calm?1:.45;me.view.forEach((p,i)=>{p[0]+=(me.goal[i][0]-p[0])*k;p[1]+=(me.goal[i][1]-p[1])*k});
+    const a=me.view.map(p=>[p[0]*w,p[1]*h]),d='M'+a.map(p=>p.map(v=>v.toFixed(1)).join(' ')).join('L')+'Z';$('trace').setAttribute('viewBox',`0 0 ${w} ${h}`);$('dim').setAttribute('d',`M0 0H${w}V${h}H0Z${d}`);$('line').setAttribute('d',d);
+    [...$('dots').children].forEach((c,i)=>{c.setAttribute('cx',a[i][0]);c.setAttribute('cy',a[i][1]);c.setAttribute('r',Math.max(w,h)/75)})}
+  me.raf=requestAnimationFrame(()=>frame(me))}
+$('shoot').onclick=openCam;$('camclose').onclick=closeCam;
+$('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth)return;busy=true;$('snap').disabled=true;
+  try{const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight)),src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height);vid.pause();const live=me.goal&&order(me.goal);await tick();
+    let q=detect(src);if(live&&(!q||gap(align(q,live),live)>.08))q=live; // 화면에 보이던 테두리를 우선한다
+    const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};closeCam();open(p,src,true)}
+  catch(e){console.error(e);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false}};
+// 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
+let resume=false;document.addEventListener('visibilitychange',()=>{if(document.hidden){if(cam&&!busy){closeCam();resume=true}}else if(resume){resume=false;openCam()}});
 
 /* ---- 모서리 편집 ---- */
 const hs=['왼쪽 위','오른쪽 위','오른쪽 아래','왼쪽 아래'].map((t,i)=>{const b=document.createElement('button');b.className='h';b.setAttribute('aria-label',t+' 모서리, 방향키로 이동');$('stage').append(b);
@@ -166,10 +149,10 @@ $('ok').onclick=async()=>{if(busy||!cur)return;busy=true;$('ok').disabled=true;$
   catch(e){console.error(e);say('처리하지 못했습니다. 다시 눌러 보세요.')}
   finally{busy=false;$('ok').disabled=false;$('ok').textContent='완료'}};
 addEventListener('resize',layout);
-addEventListener('keydown',e=>{if(e.key==='Escape'&&cur&&!busy)close()});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){if(cam)closeCam();else if(cur)close()}});
 
 /* ---- 목록 ---- */
-function draw(){store();$('doc').hidden=!pages.length;$('hero').classList.toggle('mini',!!pages.length);$('count').textContent=`${pages.length}쪽`;document.querySelector('[for=cam]').textContent=pages.length?'다음 장 찍기':'문서 찍기';
+function draw(){store();$('doc').hidden=!pages.length;$('hero').classList.toggle('mini',!!pages.length);$('count').textContent=`${pages.length}쪽`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
   $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="edit" data-i="${i}" aria-label="${i+1}쪽 편집"><img src="${p.url}" alt=""></button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">삭제</button></div></li>`).join('')}
 $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;const i=+b.dataset.i,a=b.dataset.a,p=pages[i];
   if(a==='edit'){busy=true;try{open(p,await load(p.photo),false)}finally{busy=false}return}

@@ -1,5 +1,5 @@
 // 온라인이면 최신 파일을, 오프라인이면 저장해 둔 파일을 쓴다
-const C='scanner-v1',F=['./','app.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
+const C='scanner-v2',F=['./','detect.js?v=2','app.js?v=2','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
 addEventListener('install',e=>{skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(F)))});
 addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('scanner-')&&x!==C).map(x=>caches.delete(x)))).then(()=>clients.claim())));
 addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin)return;
