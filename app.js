@@ -1,6 +1,6 @@
 {
 const $=i=>document.getElementById(i), MAX=2600, OUT=2200;
-let pages=[], cur=null, uid=0, busy=false, timer;
+let pages=[], cur=null, uid=Date.now(), busy=false, timer;
 
 function say(t,act,fn){clearTimeout(timer);$('msg').hidden=!t;$('msg').firstChild.textContent=t||'';const b=$('msg').lastChild;b.hidden=!act;b.textContent=act||'';b.onclick=()=>{say('');fn()};if(t)timer=setTimeout(()=>say(''),act?7000:4500)}
 const tick=()=>new Promise(r=>setTimeout(r,30));
@@ -22,7 +22,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='4',jobs=new Map();let brain=null,jobId=0;
+const VER='5',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -66,11 +66,26 @@ function turn(c,r){if(!r)return c;const o=r%2?mk(c.height,c.width):mk(c.width,c.
 async function render(src,p){let c=warp(src,p.quad);enhance(c,p.mode);c=turn(c,p.rot);const blob=await jpg(c,.85),r={blob,w:c.width,h:c.height,url:URL.createObjectURL(blob)};free(c);if(p.url)URL.revokeObjectURL(p.url);Object.assign(p,r)}
 /* ---- 작업 중인 스캔을 이 기기에 보관 ---- */
 const db=new Promise((ok,no)=>{const q=indexedDB.open('scanner',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.catch(()=>{});
-let ready=false;
-async function store(){if(!ready)return;const v=pages.map(({url,...p})=>p);try{(await db).transaction('s','readwrite').objectStore('s').put(v,'pages')}catch(e){console.warn(e)}}
-async function restore(){try{const d=await db,v=await new Promise((ok,no)=>{const q=d.transaction('s').objectStore('s').get('pages');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
-  if(v?.length){const old=v.map(p=>({...p,url:URL.createObjectURL(p.blob)}));pages=old.concat(pages);uid=Math.max(uid,...old.map(p=>p.id))}}catch(e){console.warn(e)}
-  ready=true;draw()}
+// 사파리는 저장소에서 꺼낸 Blob의 원본 파일을 덮어쓰기 때 지워 버린다. 그래서 바이트로 저장하고, 꺼낼 때 메모리로 복사한다
+let ready=false,saving=Promise.resolve();const saved=new Map(); // saved: 쪽 id -> 이미 저장한 결과
+const wait=q=>new Promise((ok,no)=>{q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const jpeg=b=>new Blob([b],{type:'image/jpeg'});
+function store(){if(ready)saving=saving.then(async()=>{const now=pages.slice(),put=[];
+  for(const p of now)if(saved.get(p.id)!==p.blob){const{url,blob,photo,...rest}=p;put.push([p.id,blob,{...rest,blob:await blob.arrayBuffer(),photo:await photo.arrayBuffer()}])}
+  const t=(await db).transaction('s','readwrite'),o=t.objectStore('s'),ids=now.map(p=>p.id),gone=[...saved.keys()].filter(k=>!ids.includes(k));
+  for(const[id,,v]of put)o.put(v,'p'+id);for(const k of gone)o.delete('p'+k);o.put(ids,'ids');o.delete('pages');
+  await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=t.onerror=()=>no(t.error)});
+  for(const[id,b]of put)saved.set(id,b);for(const k of gone)saved.delete(k)}).catch(e=>console.warn(e))}
+async function restore(){let lost=0,old=[];
+  try{const o=(await db).transaction('s').objectStore('s'),[ids,v1]=await Promise.all([wait(o.get('ids')),wait(o.get('pages'))]);
+    if(ids){const o=(await db).transaction('s').objectStore('s');for(const v of await Promise.all(ids.map(id=>wait(o.get('p'+id)))))if(v){const p={...v,blob:jpeg(v.blob),photo:jpeg(v.photo)};saved.set(p.id,p.blob);old.push(p)}else lost++}
+    else for(const v of v1||[]){ // 예전 방식으로 저장된 쪽
+      let blob,photo;try{blob=jpeg(await v.blob.arrayBuffer())}catch{}try{photo=jpeg(await v.photo.arrayBuffer())}catch{}
+      if(photo&&!blob){const p={...v,photo};try{const c=await load(photo);await render(c,p);free(c);old.push(p)}catch{lost++}}
+      else if(blob)old.push(photo?{...v,blob,photo}:{...v,blob,photo:blob,quad:FULL(),rot:0,mode:'raw'}); // 원본을 잃었으면 보정된 그림을 원본으로 쓴다
+      else lost++}
+    for(const p of old)p.url=URL.createObjectURL(p.blob);pages=old.concat(pages)}catch(e){console.warn(e)}
+  ready=true;draw();if(lost)say(`예전에 찍은 ${lost}장은 원본이 지워져 불러오지 못했습니다. 다시 찍어 주세요.`)}
 const FULL=()=>[[0,0],[1,0],[1,1],[0,1]], INSET=()=>[[.06,.06],[.94,.06],[.94,.94],[.06,.94]];
 
 /* ---- 사진 받기 ---- */
@@ -181,7 +196,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){if(cam)closeCam();els
 function draw(){store();$('doc').hidden=!pages.length;$('hero').classList.toggle('mini',!!pages.length);$('count').textContent=`${pages.length}쪽`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
   $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="edit" data-i="${i}" aria-label="${i+1}쪽 편집"><img src="${p.url}" alt=""></button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">삭제</button></div></li>`).join('')}
 $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;const i=+b.dataset.i,a=b.dataset.a,p=pages[i];
-  if(a==='edit'){busy=true;try{open(p,await load(p.photo),false)}finally{busy=false}return}
+  if(a==='edit'){busy=true;try{open(p,await load(p.photo),false)}catch(e){console.error(e);say('이 쪽을 열지 못했습니다. 다시 눌러 보고, 계속 안 되면 다시 찍어 주세요.')}finally{busy=false}return}
   if(a==='del'){pages.splice(i,1);say(`${i+1}쪽을 삭제했습니다.`,'되돌리기',()=>{pages.splice(Math.min(i,pages.length),0,p);draw()})}
   else{const j=i+(a==='up'?-1:1);[pages[i],pages[j]]=[pages[j],pages[i]]}draw()};
 
