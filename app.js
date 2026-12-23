@@ -23,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='6',jobs=new Map();let brain=null,jobId=0;
+const VER='7',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -36,16 +36,48 @@ function homography(W,H,q){ // 출력 (0..W,0..H) -> 원본 좌표
   const [a,b,c,d]=q,dx1=b[0]-c[0],dx2=d[0]-c[0],sx=a[0]-b[0]+c[0]-d[0],dy1=b[1]-c[1],dy2=d[1]-c[1],sy=a[1]-b[1]+c[1]-d[1],k=dx1*dy2-dx2*dy1,g=(sx*dy2-dx2*sy)/k,h=(dx1*sy-sx*dy1)/k;
   return[(b[0]-a[0]+g*b[0])/W,(d[0]-a[0]+h*d[0])/H,a[0],(b[1]-a[1]+g*b[1])/W,(d[1]-a[1]+h*d[1])/H,a[1],g/W,h/H]}
 function convex(q){let s=0;for(let i=0;i<4;i++){const a=q[i],b=q[(i+1)%4],c=q[(i+2)%4],k=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);if(Math.abs(k)<1e-4)return false;if(s&&Math.sign(k)!==s)return false;s=Math.sign(k)}return s>0}
-function warp(src,quad){
-  const sw=src.width,sh=src.height,q=quad.map(p=>[p[0]*sw,p[1]*sh]);
+function outSize(q){ // 펼친 뒤의 크기
   let W=(dist(q[0],q[1])+dist(q[3],q[2]))/2,H=(dist(q[0],q[3])+dist(q[1],q[2]))/2;
   const r=Math.max(W,H)/Math.min(W,H);if(Math.abs(r/Math.SQRT2-1)<.13){if(H>W)H=W*Math.SQRT2;else W=H*Math.SQRT2}
-  const k=Math.min(1,OUT/Math.max(W,H));W=Math.max(8,Math.round(W*k));H=Math.max(8,Math.round(H*k));
-  const m=homography(W,H,q),S=src.getContext('2d').getImageData(0,0,sw,sh).data,out=mk(W,H),g=out.getContext('2d'),im=g.createImageData(W,H),D=im.data;
+  const k=Math.min(1,OUT/Math.max(W,H));return[Math.max(8,Math.round(W*k)),Math.max(8,Math.round(H*k))]}
+
+/* ---- 가장자리 배경 자르기 ---- */
+// 네 변(위, 오른쪽, 아래, 왼쪽)을 따라가며, 바깥 배경색이 안쪽으로 얼마나 들어와 있는지 잰다. 확실하지 않은 곳은 -1
+function rims(S,sw,sh,q,W,H){
+  const m=homography(W,H,q),M=Math.min(W,H),K=160,st=Math.max(1,M/450),lim=Math.round(M*.05/st),from=Math.round(M*.008/st),to=Math.round(M*.034/st),i0=Math.round(M*.055/st),i1=Math.round(M*.095/st);
+  const px=(X,Y)=>{const z=m[6]*X+m[7]*Y+1,x=(m[0]*X+m[1]*Y+m[2])/z-.5,y=(m[3]*X+m[4]*Y+m[5])/z-.5;if(!(x>=0&&y>=0&&x<sw-1&&y<sh-1))return null;const p=(Math.round(y)*sw+Math.round(x))*4;return[S[p],S[p+1],S[p+2]]};
+  const mid=a=>[0,1,2].map(k=>a.map(c=>c[k]).sort((x,y)=>x-y)[a.length>>1]),far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+  return[0,1,2,3].map(e=>{const D=[];for(let i=0;i<K;i++){const t=(i+.5)/K;
+      const at=o=>{o*=st;return e===0?px(t*W,o):e===1?px(W-o,t*H):e===2?px(t*W,H-o):px(o,t*H)};
+      const out=[],inn=[];for(let o=from;o<=to;o++){const c=at(-o);if(c)out.push(c)}for(let o=i0;o<=i1;o++){const c=at(o);if(c)inn.push(c)}
+      if(out.length<4||inn.length<4){D.push(-1);continue}
+      const A=mid(out),B=mid(inn);if(far(A,B)<34){D.push(-1);continue}
+      let d=-1,run=0;for(let o=0;o<=lim+3;o++){const c=at(o+.5);if(c&&far(c,B)<far(c,A)){if(++run===3){d=o-2;break}}else run=0}
+      D.push(d<0||d>lim?-1:d*st)}
+    // 한두 군데 튀는 값은 주변의 중간값으로
+    return D.map((v,i)=>{const a=D.slice(Math.max(0,i-3),i+4).filter(x=>x>=0).sort((x,y)=>x-y);return a.length<3?-1:a[a.length>>1]})})}
+function tidy(S,sw,sh,q){ // 배경이 들어온 만큼 네 변을 안쪽으로 옮긴 사각형
+  const[W,H]=outSize(q),R=rims(S,sw,sh,q,W,H),M=Math.min(W,H),m=homography(W,H,q);
+  const L=R.map(D=>{const P=D.map((v,i)=>[(i+.5)/D.length,v]).filter(p=>p[1]>=0);if(P.length<D.length*.4)return[0,0];
+    let a=0,b=0,A=P;for(let k=0;k<3;k++){let n=A.length,x=0,y=0,xx=0,xy=0;for(const[u,v]of A){x+=u;y+=v;xx+=u*u;xy+=u*v}const z=n*xx-x*x;b=z>1e-6?(n*xy-x*y)/z:0;a=(y-b*x)/n;const s=Math.max(1.5,Math.sqrt(A.reduce((s,[u,v])=>s+(v-a-b*u)**2,0)/n)*1.8),B=P.filter(([u,v])=>Math.abs(v-a-b*u)<s);if(B.length<P.length*.5)break;A=B}
+    const rest=P.map(([u,v])=>v-a-b*u).sort((x,y)=>x-y),up=Math.min(M*.006,Math.max(0,rest[Math.floor(rest.length*.85)])); // 조금 휜 종이는 살짝 더 안쪽까지
+    const c=v=>Math.min(M*.05,Math.max(0,v));let s=c(a+up),e=c(a+b+up);if(Math.max(s,e)<.8)return[0,0];return[s?s+1:0,e?e+1:0]});
+  const T=[[0,L[0][0]],[W,L[0][1]]],Rr=[[W-L[1][0],0],[W-L[1][1],H]],Bt=[[0,H-L[2][0]],[W,H-L[2][1]]],Lf=[[L[3][0],0],[L[3][1],H]];
+  const X=([a,b],[c,d])=>{const x=b[0]-a[0],y=b[1]-a[1],u=d[0]-c[0],v=d[1]-c[1],t=((c[0]-a[0])*v-(c[1]-a[1])*u)/(x*v-y*u);return[a[0]+x*t,a[1]+y*t]};
+  return[X(T,Lf),X(T,Rr),X(Bt,Rr),X(Bt,Lf)].map(([x,y])=>{const z=m[6]*x+m[7]*y+1;return[(m[0]*x+m[1]*y+m[2])/z,(m[3]*x+m[4]*y+m[5])/z]})}
+function whiten(c,R){ // 휜 종이 옆에 남은 틈을 하얗게 메운다
+  const W=c.width,H=c.height,g=c.getContext('2d');g.fillStyle='#fff';
+  R.forEach((D,e)=>{const n=D.length,L=e%2?H:W,w=Math.ceil(L/n)+1;D.forEach((v,i)=>{const a=Math.max(v,D[i-1]??-1,D[i+1]??-1);if(a<1)return;const d=a+2,x=i*L/n;if(e===0)g.fillRect(x,0,w,d);else if(e===1)g.fillRect(W-d,x,d,w);else if(e===2)g.fillRect(x,H-d,w,d);else g.fillRect(0,x,d,w)})})}
+
+function warp(src,quad,clean){
+  const sw=src.width,sh=src.height,S=src.getContext('2d').getImageData(0,0,sw,sh).data;let q=quad.map(p=>[p[0]*sw,p[1]*sh]),rim=null;
+  if(clean){const t=tidy(S,sw,sh,q);if(convex(t.map(p=>[p[0]/sw,p[1]/sh])))q=t}
+  const[W,H]=outSize(q);if(clean)rim=rims(S,sw,sh,q,W,H);
+  const m=homography(W,H,q),out=mk(W,H),g=out.getContext('2d'),im=g.createImageData(W,H),D=im.data;
   for(let y=0,o=0;y<H;y++)for(let x=0;x<W;x++,o+=4){const X=x+.5,Y=y+.5,z=m[6]*X+m[7]*Y+1;
     const fx=Math.min(sw-1.001,Math.max(0,(m[0]*X+m[1]*Y+m[2])/z-.5)),fy=Math.min(sh-1.001,Math.max(0,(m[3]*X+m[4]*Y+m[5])/z-.5)),ix=fx|0,iy=fy|0,u=fx-ix,t=fy-iy,i=(iy*sw+ix)*4,j=i+sw*4;
     for(let c=0;c<3;c++)D[o+c]=(S[i+c]*(1-u)+S[i+4+c]*u)*(1-t)+(S[j+c]*(1-u)+S[j+4+c]*u)*t;D[o+3]=255}
-  g.putImageData(im,0,0);return out}
+  g.putImageData(im,0,0);return{c:out,rim}}
 
 /* ---- 그림자 제거: 글자를 지운 "빈 종이의 밝기"를 추정해 나눈다 ---- */
 function enhance(c,mode){
@@ -84,7 +116,7 @@ function enhance(c,mode){
   g.putImageData(im,0,0)}
 
 function turn(c,r){if(!r)return c;const o=r%2?mk(c.height,c.width):mk(c.width,c.height),g=o.getContext('2d');g.translate(o.width/2,o.height/2);g.rotate(r*Math.PI/2);g.drawImage(c,-c.width/2,-c.height/2);free(c);return o}
-async function render(src,p){let c=warp(src,p.quad);enhance(c,p.mode);c=turn(c,p.rot);const blob=await jpg(c,.85),r={blob,w:c.width,h:c.height,url:URL.createObjectURL(blob)};free(c);if(p.url)URL.revokeObjectURL(p.url);Object.assign(p,r)}
+async function render(src,p){let{c,rim}=warp(src,p.quad,p.mode!=='raw');enhance(c,p.mode);if(rim)whiten(c,rim);c=turn(c,p.rot);const blob=await jpg(c,.85),r={blob,w:c.width,h:c.height,url:URL.createObjectURL(blob)};free(c);if(p.url)URL.revokeObjectURL(p.url);Object.assign(p,r)}
 /* ---- 작업 중인 스캔을 이 기기에 보관 ---- */
 const db=new Promise((ok,no)=>{const q=indexedDB.open('scanner',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.catch(()=>{});
 // 사파리는 저장소에서 꺼낸 Blob의 원본 파일을 덮어쓰기 때 지워 버린다. 그래서 바이트로 저장하고, 꺼낼 때 메모리로 복사한다
