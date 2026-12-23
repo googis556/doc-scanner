@@ -1,5 +1,6 @@
 {
 const $=i=>document.getElementById(i), MAX=2600, OUT=2200;
+let prefer='color'; // 새로 찍는 문서의 보정 방식. 새 문서에서 직접 고를 때만 바뀐다
 let pages=[], cur=null, uid=Date.now(), busy=false, timer;
 
 function say(t,act,fn){clearTimeout(timer);$('msg').hidden=!t;$('msg').firstChild.textContent=t||'';const b=$('msg').lastChild;b.hidden=!act;b.textContent=act||'';b.onclick=()=>{say('');fn()};if(t)timer=setTimeout(()=>say(''),act?7000:4500)}
@@ -22,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='5',jobs=new Map();let brain=null,jobId=0;
+const VER='6',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -46,20 +47,40 @@ function warp(src,quad){
     for(let c=0;c<3;c++)D[o+c]=(S[i+c]*(1-u)+S[i+4+c]*u)*(1-t)+(S[j+c]*(1-u)+S[j+4+c]*u)*t;D[o+3]=255}
   g.putImageData(im,0,0);return out}
 
-/* ---- 그림자 제거: 주변 종이 밝기를 추정해 나눔 ---- */
+/* ---- 그림자 제거: 글자를 지운 "빈 종이의 밝기"를 추정해 나눈다 ---- */
 function enhance(c,mode){
   if(mode==='raw')return;
-  const W=c.width,H=c.height,g=c.getContext('2d'),im=g.getImageData(0,0,W,H),D=im.data,B=Math.max(12,Math.round(Math.max(W,H)/50)),gw=Math.ceil(W/B),gh=Math.ceil(H/B),bg=[];
-  for(let ch=0;ch<3;ch++){let a=new Float32Array(gw*gh);
-    for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const v=[];for(let j=y*B;j<Math.min(H,y*B+B);j+=3)for(let i=x*B;i<Math.min(W,x*B+B);i+=3)v.push(D[(j*W+i)*4+ch]);v.sort((p,q)=>p-q);a[y*gw+x]=v[Math.floor(v.length*.8)]}
-    const pass=(r,f)=>{const o=new Float32Array(gw*gh);for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const v=[];for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){const X=x+i,Y=y+j;if(X>=0&&Y>=0&&X<gw&&Y<gh)v.push(a[Y*gw+X])}o[y*gw+x]=f(v)}a=o};
-    pass(2,v=>Math.max(...v));pass(2,v=>v.reduce((p,q)=>p+q)/v.length);bg.push(a)}
-  const curve=(v,lo,hi)=>{const t=Math.min(1,Math.max(0,(v-lo)/(hi-lo)));return 255*t};
-  for(let y=0,o=0;y<H;y++){const fy=Math.min(gh-1,Math.max(0,(y+.5)/B-.5)),iy=fy|0,ty=fy-iy,y2=Math.min(gh-1,iy+1);
-    for(let x=0;x<W;x++,o+=4){const fx=Math.min(gw-1,Math.max(0,(x+.5)/B-.5)),ix=fx|0,tx=fx-ix,x2=Math.min(gw-1,ix+1),n=[0,0,0];
-      for(let k=0;k<3;k++){const a=bg[k],b=(a[iy*gw+ix]*(1-tx)+a[iy*gw+x2]*tx)*(1-ty)+(a[y2*gw+ix]*(1-tx)+a[y2*gw+x2]*tx)*ty;n[k]=D[o+k]/Math.max(50,b)}
-      if(mode==='bw'){const v=curve(.3*n[0]+.59*n[1]+.11*n[2],.42,.86);D[o]=D[o+1]=D[o+2]=v}
-      else for(let k=0;k<3;k++)D[o+k]=curve(n[k],.12,.93)}}
+  const W=c.width,H=c.height,g=c.getContext('2d'),im=g.getImageData(0,0,W,H),D=im.data,B=Math.max(2,Math.round(Math.max(W,H)/480)),w=Math.ceil(W/B),h=Math.ceil(H/B),n=w*h;
+  // 1) 칸마다 평균 색 (잡음 제거)
+  let P=[0,1,2].map(()=>new Float32Array(n));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let r=0,q=0,b=0,k=0;for(let j=y*B;j<Math.min(H,y*B+B);j++)for(let i=x*B;i<Math.min(W,x*B+B);i++){const o=(j*W+i)*4;r+=D[o];q+=D[o+1];b+=D[o+2];k++}const p=y*w+x;P[0][p]=r/k;P[1][p]=q/k;P[2][p]=b/k}
+  // 가로, 세로로 나눠 계산하는 최대/최소/평균 필터
+  const line=(a,r,f)=>{for(const[L,M,s,t]of[[w,h,1,w],[h,w,w,1]]){const o=new Float32Array(n);for(let m=0;m<M;m++)for(let i=0;i<L;i++){let v=a[m*t+i*s];if(f===2){let S=0,k=0;for(let j=Math.max(0,i-r);j<=Math.min(L-1,i+r);j++){S+=a[m*t+j*s];k++}v=S/k}else for(let j=Math.max(0,i-r);j<=Math.min(L-1,i+r);j++){const z=a[m*t+j*s];if(f?z<v:z>v)v=z}o[m*t+i*s]=v}a=o}return a};
+  // 2) 닫기 연산(최대 -> 최소): 가는 글자와 선은 사라지고 그림자 경계는 제자리에 남는다
+  const R=4;P=P.map(a=>line(line(line(a,1,2),R,0),R,1));
+  // 3) 종이 색을 정하고, 종이가 아닌 곳(색 띠, 사진, 검은 면)은 주변 종이 밝기로 메운다
+  const lum=new Float32Array(n);for(let i=0;i<n;i++)lum[i]=.3*P[0][i]+.59*P[1][i]+.11*P[2][i];
+  const at=(a,f)=>Float32Array.from(a).sort()[Math.floor((a.length-1)*f)],top=at(lum,.95),cut=at(lum,.6),rg=[],bg=[];
+  for(let i=0;i<n;i++)if(lum[i]>=cut){rg.push(Math.log((P[0][i]+4)/(P[1][i]+4)));bg.push(Math.log((P[2][i]+4)/(P[1][i]+4)))}
+  const mr=at(rg,.5),mb=at(bg,.5);let ok=new Float32Array(n),cnt=0;
+  for(let i=0;i<n;i++){const a=Math.log((P[0][i]+4)/(P[1][i]+4))-mr,b=Math.log((P[2][i]+4)/(P[1][i]+4))-mb;ok[i]=lum[i]>top*.16&&Math.abs(a)<.13&&b>-.17&&b<.24?1:0}
+  ok=line(ok,2,1);for(let i=0;i<n;i++)cnt+=ok[i];
+  if(cnt<n*.08)ok.fill(1); // 종이로 볼 만한 곳이 거의 없으면(색지, 사진) 밝기만 고르게 한다
+  // 해상도를 절반씩 줄여 가며 빈 곳을 채운다
+  const fill=(a,m,w,h)=>{if(w<2&&h<2)return a;const W2=Math.ceil(w/2),H2=Math.ceil(h/2),b=new Float32Array(W2*H2),k=new Float32Array(W2*H2);let hole=false;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*w+x,q=(y>>1)*W2+(x>>1);b[q]+=a[p]*m[p];k[q]+=m[p];if(m[p]<1)hole=true}
+    if(!hole)return a;for(let i=0;i<b.length;i++)if(k[i]){b[i]/=k[i];k[i]=1}
+    const u=fill(b,k,W2,H2),o=new Float32Array(a);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*w+x;if(m[p])continue;const fx=Math.min(W2-1,Math.max(0,x/2-.25)),fy=Math.min(H2-1,Math.max(0,y/2-.25)),i=fx|0,j=fy|0,s=fx-i,t=fy-j,i2=Math.min(W2-1,i+1),j2=Math.min(H2-1,j+1);
+      o[p]=(u[j*W2+i]*(1-s)+u[j*W2+i2]*s)*(1-t)+(u[j2*W2+i]*(1-s)+u[j2*W2+i2]*s)*t}return o};
+  P=P.map(a=>line(fill(a,ok,w,h),1,2));
+  // 4) 나누고, 종이에 가까운 밝기는 흰색으로
+  const lut=(lo,hi,e)=>{const t=new Uint8ClampedArray(1025);for(let i=0;i<1025;i++){const v=Math.min(1,Math.max(0,(i/800-lo)/(hi-lo)));t[i]=255*Math.pow(v,e)}return t},paper=mode==='bw'?lut(.3,.86,1.35):lut(.12,.9,1.35),pic=lut(.03,.97,1),n3=[0,0,0];
+  for(let y=0,o=0;y<H;y++){const fy=Math.min(h-1,Math.max(0,(y+.5)/B-.5)),j=fy|0,t=fy-j,j2=Math.min(h-1,j+1);
+    for(let x=0;x<W;x++,o+=4){const fx=Math.min(w-1,Math.max(0,(x+.5)/B-.5)),i=fx|0,s=fx-i,i2=Math.min(w-1,i+1),a=(1-s)*(1-t),b=s*(1-t),e=(1-s)*t,f=s*t,p=j*w,q=j2*w,T=mode==='bw'||ok[(y/B|0)*w+(x/B|0)]?paper:pic; // 사진과 색 띠는 원래 색에 가깝게
+
+      for(let k=0;k<3;k++){const z=P[k];n3[k]=Math.min(1024,D[o+k]*800/Math.max(6,z[p+i]*a+z[p+i2]*b+z[q+i]*e+z[q+i2]*f))}
+      if(mode==='bw')D[o]=D[o+1]=D[o+2]=T[(.3*n3[0]+.59*n3[1]+.11*n3[2])|0];
+      else{D[o]=T[n3[0]|0];D[o+1]=T[n3[1]|0];D[o+2]=T[n3[2]|0]}}}
   g.putImageData(im,0,0)}
 
 function turn(c,r){if(!r)return c;const o=r%2?mk(c.height,c.width):mk(c.width,c.height),g=o.getContext('2d');g.translate(o.width/2,o.height/2);g.rotate(r*Math.PI/2);g.drawImage(c,-c.width/2,-c.height/2);free(c);return o}
@@ -93,7 +114,7 @@ async function take(files){
   files=[...files];if(!files.length||busy)return;busy=true;let bad=0,miss=0;
   try{for(let i=0;i<files.length;i++){
     say(files.length>1?`${files.length}장 중 ${i+1}번째 처리 중…`:'문서 모서리를 찾는 중…');await tick();
-    try{const src=await load(files[i]),q=await detect(src),p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};
+    try{const src=await load(files[i]),q=await detect(src),p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:prefer,rot:0};
       if(files.length===1){say('');open(p,src,true)}
       else{if(!q){p.quad=FULL();miss++}await render(src,p);free(src);pages.push(p);draw()}
     }catch(e){console.error(e);bad++}}
@@ -158,7 +179,7 @@ $('shoot').onclick=openCam;$('camclose').onclick=()=>closeCam();
 $('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth)return;busy=true;$('snap').disabled=true;
   try{const live=me.goal&&order(me.goal),shot=await still(me);let src=shot;if(!src){const s=Math.min(1,3400/Math.max(vid.videoWidth,vid.videoHeight));src=mk(vid.videoWidth*s,vid.videoHeight*s);src.getContext('2d').drawImage(vid,0,0,src.width,src.height)}vid.pause();$('camhint').textContent='처리 중…';
     let q=await detect(src);if(!shot&&live&&(!q||gap(align(q,live),live)>.08))q=live; // 화면에 보이던 테두리를 우선한다
-    const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:$('mode').value,rot:0};closeCam(true);open(p,src,true)}
+    const p={id:++uid,photo:await jpg(src,.92),quad:q||INSET(),found:!!q,mode:prefer,rot:0};closeCam(true);open(p,src,true)}
   catch(e){console.error(e);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false}};
 // 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
 let resume=false;document.addEventListener('visibilitychange',()=>{if(document.hidden){drop();if(cam&&!busy){closeCam();resume=true}}else if(resume){resume=false;openCam()}});
@@ -186,7 +207,7 @@ $('rot').onclick=()=>{cur.rot=(cur.rot+1)%4;place()};
 $('full').onclick=()=>{cur.quad=FULL();place()};
 $('cancel').onclick=()=>{if(!busy)close()};
 $('ok').onclick=async()=>{if(busy||!cur)return;busy=true;$('ok').disabled=true;$('ok').textContent='처리 중…';await tick();
-  try{const{p,src,isNew}=cur;Object.assign(p,{quad:cur.quad,rot:cur.rot,mode:$('mode').value,found:true});await render(src,p);if(isNew)pages.push(p);close();draw()}
+  try{const{p,src,isNew}=cur;Object.assign(p,{quad:cur.quad,rot:cur.rot,mode:$('mode').value,found:true});await render(src,p);if(isNew){pages.push(p);prefer=p.mode==='raw'?'color':p.mode}close();draw()}
   catch(e){console.error(e);say('처리하지 못했습니다. 다시 눌러 보세요.')}
   finally{busy=false;$('ok').disabled=false;$('ok').textContent='완료'}};
 addEventListener('resize',layout);
