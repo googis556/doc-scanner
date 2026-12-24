@@ -23,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='13',jobs=new Map();let brain=null,jobId=0;
+const VER='14',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -270,25 +270,26 @@ const gap=(a,b)=>Math.max(...a.map((p,i)=>dist(p,b[i])));
 const align=(q,ref)=>[0,1,2,3].map(k=>q.slice(k).concat(q.slice(0,k))).sort((a,b)=>gap(a,ref)-gap(b,ref))[0]; // 꼭짓점 순서가 바뀌어 테두리가 빙글 도는 것을 막는다
 const order=q=>{let k=0;q.forEach((p,i)=>{if(p[0]+p[1]<q[k][0]+q[k][1])k=i});return q.slice(k).concat(q.slice(0,k))};
 const canShoot=typeof ImageCapture==='function'&&'takePhoto'in ImageCapture.prototype; // 있으면 고화질 사진을 따로 찍는다
-// 이어서 찍을 때 허용 창이 다시 뜨지 않게, 찍은 뒤 1분 동안만 카메라 연결을 쉬게 해 둔다
+// 카메라를 새로 켤 때마다 허용 창이 뜰 수 있어, 닫은 뒤에도 10분 동안 영상만 끈 채 연결을 남겨 둔다
 let spare=null,spareT;
 function drop(){clearTimeout(spareT);spare?.getTracks().forEach(t=>t.stop());spare=null}
-function park(st){drop();if(!st||st.getVideoTracks()[0]?.readyState!=='live')return;st.getVideoTracks()[0].enabled=false;spare=st;spareT=setTimeout(drop,60000)}
+function park(st){drop();if(!st||st.getVideoTracks()[0]?.readyState!=='live')return;st.getVideoTracks()[0].enabled=false;spare=st;spareT=setTimeout(drop,600000)}
 function reuse(){const st=spare,t=st?.getVideoTracks()[0];clearTimeout(spareT);spare=null;if(t?.readyState!=='live')return null;t.enabled=true;return st}
-async function openCam(redo=null){
-  if(busy||cam)return;const me=cam={redo,shots:0,goal:null,view:null,seen:0,cost:0,n:0,past:[],ring:[],lag:50,shown:null};$('camera').hidden=false;camUI(me);$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
+async function openCam(redo=null,past=null){
+  if(busy||cam)return;const me=cam={redo,shots:0,goal:null,view:null,seen:0,cost:0,n:0,past:[],ring:[],lag:50,shown:null,...past};$('camera').hidden=false;camUI(me);$('trace').style.opacity=0;$('snap').disabled=true;$('camhint').textContent='카메라를 켜는 중…';$('snap').focus({preventScroll:true});wake();
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('no camera api');
-    const st=reuse()||await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:canShoot?1920:3840},height:{ideal:canShoot?1440:2160},frameRate:{ideal:30}}});
+    const kept=reuse(),st=kept||await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:canShoot?1920:3840},height:{ideal:canShoot?1440:2160},frameRate:{ideal:30}}});
     if(cam!==me){st.getTracks().forEach(t=>t.stop());return}
-    me.stream=st;vid.srcObject=st;await vid.play();if(cam!==me)return;
+    me.stream=st;vid.srcObject=st;if(kept)setTimeout(()=>{if(cam!==me||busy||me.alive&&!st.getVideoTracks()[0].muted)return;closeCam();openCam(me.redo,{shots:me.shots,last:me.last,done:me.done})},2500); // 남겨 둔 연결이 멈췄으면 새로 켠다
+    await vid.play();if(cam!==me)return;
     $('snap').disabled=false;next(me);frame(me);
   }catch(e){if(cam!==me)return;console.warn(e);stop(me);$('camhint').textContent=e.name==='NotAllowedError'?'카메라 사용이 허용되지 않았습니다. 브라우저 설정에서 허용하거나 아래 기본 카메라를 쓰세요.':'이 화면에서는 카메라를 켤 수 없습니다. 아래 기본 카메라를 쓰세요.'}}
 function stop(me){clearTimeout(me.timer);cancelAnimationFrame(me.raf);me.stream?.getTracks().forEach(t=>t.stop());vid.srcObject=null;me.ring.forEach(f=>free(f.c));me.ring=[];$('live').style.visibility='hidden'}
 function closeCam(keep){if(!cam)return;if(keep===true){park(cam.stream);cam.stream=null}stop(cam);cam=null;$('camera').hidden=true}
 // 새 화면이 들어올 때마다 잠깐 보관하고, 앞의 분석이 끝났으면 그 화면을 분석한다
 function next(me){if(cam!==me)return;if(vid.requestVideoFrameCallback)vid.requestVideoFrameCallback(()=>grab(me));else me.timer=setTimeout(grab,33,me)}
-function grab(me){if(cam!==me)return;next(me);if(!vid.videoWidth||vid.readyState<2||vid.paused||document.hidden)return;
+function grab(me){if(cam!==me)return;next(me);if(!vid.videoWidth||vid.readyState<2||vid.paused||document.hidden)return;me.alive=true;
   const W=vid.videoWidth,H=vid.videoHeight,s=Math.min(1,1280/Math.max(W,H)),w=Math.round(W*s),h=Math.round(H*s),now=performance.now();
   if(me.ring[0]&&me.ring[0].c.width!==w){me.ring.forEach(f=>free(f.c));me.ring=[];me.shown=null} // 휴대폰을 돌렸을 때
   let f;if(me.ring.length>8){f=me.ring.reduce((a,b)=>b!==me.shown&&(a===me.shown||b.t<a.t)?b:a)}else{f={c:mk(w,h)};me.ring.push(f)}
@@ -342,11 +343,12 @@ function frame(me,last=performance.now()){if(cam!==me)return;const now=performan
   $('line').setAttribute('d','M'+v.map(p=>(p[0]*w).toFixed(1)+' '+(p[1]*h).toFixed(1)).join('L')+'Z')}
 // 고화질 사진을 지원하는 기기는 사진으로, 아니면 영상의 현재 화면으로 찍는다
 async function still(me){if(!canShoot||me.plain)return null;try{const b=await Promise.race([new ImageCapture(me.stream.getVideoTracks()[0]).takePhoto(),new Promise((_,no)=>setTimeout(no,3500,Error('timeout')))]);return await load(b)}catch(e){console.warn(e);me.plain=true;return null}}
-function camUI(me){const n=me.shots;$('camclose').textContent=n?`완료 ${n}장`:me.redo?'취소':'닫기';$('camclose').classList.toggle('go',!!n);if(me.last)$('last').firstChild.src=me.last.url;$('camfile').hidden=!!n;$('last').hidden=!me.last;$('snap').disabled=!me.stream||pending>1}
+function camUI(me){const n=me.shots;$('camclose').textContent=n?`완료 ${n}장`:me.redo?'취소':'닫기';$('camclose').classList.toggle('go',!!n);if(me.last)$('last').firstChild.src=me.last.url;$('camfile').hidden=!!n;$('last').hidden=!me.last;$('snap').disabled=busy||!me.stream||pending>1}
 function note(me,t){me.note=t;me.until=performance.now()+2200;$('camhint').textContent=t}
 $('shoot').onclick=()=>openCam();
-$('camclose').onclick=()=>{const me=cam;if(!me)return;closeCam(me.shots>0||!!me.redo);if(me.redo&&!me.done)view(pages.indexOf(me.redo));if(pending)say('마지막 장을 처리하는 중…')};
-$('last').onclick=()=>{const p=cam?.last;if(!p)return;closeCam(true);view(pages.indexOf(p))};
+$('camclose').onclick=()=>{const me=cam;if(!me)return;if(busy){me.closing=true;return} // 찍는 중이면 그 장까지 받고 닫는다
+  closeCam(true);if(me.redo&&!me.done)view(pages.indexOf(me.redo));if(pending)say('마지막 장을 처리하는 중…')};
+$('last').onclick=()=>{const p=cam?.last;if(!p||busy)return;closeCam(true);view(pages.indexOf(p))};
 // 찍은 사진은 뒤에서 차례로 처리하고, 카메라는 켜 둔 채 바로 다음 장을 찍게 한다
 let pending=0,work=Promise.resolve();
 $('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth||pending>1)return;busy=true;$('snap').disabled=true;let src;
@@ -356,7 +358,7 @@ $('snap').onclick=async()=>{const me=cam;if(busy||!me||!vid.videoWidth||pending>
     if(!calm)$('view').animate([{opacity:.15},{opacity:1}],{duration:260});
     me.shots++;pending++;if(me.redo){me.done=true;closeCam(true);say('처리 중…')}else{camUI(me);note(me,`${me.shots}장 찍었습니다. 다음 장을 비추세요.`)}
     work=work.then(()=>develop(src,seen,same,!!shot,me))}
-  catch(e){console.error(e);if(src)free(src);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false;if(cam===me)camUI(me)}};
+  catch(e){console.error(e);if(src)free(src);closeCam();say('찍지 못했습니다. 다시 시도해 주세요.')}finally{busy=false;if(cam===me){camUI(me);if(me.closing)$('camclose').click()}}};
 async function develop(src,seen,same,shot,me){
   try{await tick();let q=await detect(src,same?seen:null);if(!shot&&seen&&(!q||gap(align(q,seen),seen)>.08))q=seen; // 화면에 보이던 테두리를 우선한다
     const p={id:++uid,photo:await jpg(src,.92),quad:q||FULL(),found:!!q,mode:prefer,rot:0};await tick();await render(src,p);
@@ -366,8 +368,9 @@ async function develop(src,seen,same,shot,me){
 function swap(old,p){const at=pages.indexOf(old);if(at>=0)pages[at]=p;else pages.push(p);draw();view(pages.indexOf(p));
   say('새로 찍은 것으로 바꿨습니다.','되돌리기',()=>{const k=pages.indexOf(p);if(k<0)return;pages[k]=old;draw();if(seenAt>=0)view(k)})}
 const wip=()=>pending>0&&(say('아직 처리 중입니다. 잠시 뒤에 눌러 주세요.'),true);
-// 다른 앱으로 나가면 카메라를 끄고, 돌아오면 다시 켠다
-let resume=null;document.addEventListener('visibilitychange',()=>{if(document.hidden){drop();if(cam&&!busy){resume={redo:cam.redo,shots:cam.shots,last:cam.last};closeCam()}}else if(resume){const k=resume;resume=null;openCam(k.redo);if(cam){Object.assign(cam,k);camUI(cam)}}});
+// 다른 앱으로 나가면 영상을 끄고, 돌아오면 이어서 쓴다. 아이폰은 나가 있는 동안 카메라를 알아서 멈추고, 다른 기기는 바로 끊는다
+const apple=/iPhone|iPad/.test(navigator.userAgent)||/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1;
+let resume=null;document.addEventListener('visibilitychange',()=>{if(document.hidden){if(cam&&!busy){resume={redo:cam.redo,shots:cam.shots,last:cam.last};closeCam(true)}if(!apple)drop()}else if(resume){const k=resume;resume=null;openCam(k.redo,k)}});
 
 /* ---- 결과 보기 ---- */
 let seenAt=-1;
