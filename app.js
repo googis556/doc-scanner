@@ -23,7 +23,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='12',jobs=new Map();let brain=null,jobId=0;
+const VER='13',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -197,24 +197,54 @@ async function render(src,p){let{c,rim}=warp(src,p.quad,p.mode!=='raw');enhance(
 /* ---- 작업 중인 스캔을 이 기기에 보관 ---- */
 const db=new Promise((ok,no)=>{const q=indexedDB.open('scanner',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.catch(()=>{});
 // 사파리는 저장소에서 꺼낸 Blob의 원본 파일을 덮어쓰기 때 지워 버린다. 그래서 바이트로 저장하고, 꺼낼 때 메모리로 복사한다
-let ready=false,saving=Promise.resolve();const saved=new Map(); // saved: 쪽 id -> 이미 저장한 결과
+// 저장 형식: 'd'+문서id = {id,name,time,ids,thumb[,gone]}, 'p'+쪽id = 쪽 하나, 'cur' = 열어 둔 문서 id
+let ready=false,saving=Promise.resolve(),failed=false,doc=null,docs=[];const saved=new Map(); // saved: 쪽 id -> 이미 저장한 결과
 const wait=q=>new Promise((ok,no)=>{q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
 const jpeg=b=>new Blob([b],{type:'image/jpeg'});
-function store(){if(ready)saving=saving.then(async()=>{const now=pages.slice(),put=[];
-  for(const p of now)if(saved.get(p.id)!==p.blob){const{url,blob,photo,...rest}=p;put.push([p.id,blob,{...rest,blob:await blob.arrayBuffer(),photo:await photo.arrayBuffer()}])}
-  const t=(await db).transaction('s','readwrite'),o=t.objectStore('s'),ids=now.map(p=>p.id),gone=[...saved.keys()].filter(k=>!ids.includes(k));
-  for(const[id,,v]of put)o.put(v,'p'+id);for(const k of gone)o.delete('p'+k);o.put(ids,'ids');o.delete('pages');
-  await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=t.onerror=()=>no(t.error)});
-  for(const[id,b]of put)saved.set(id,b);for(const k of gone)saved.delete(k)}).catch(e=>console.warn(e))}
+async function os(){return(await db).transaction('s').objectStore('s')}
+async function change(fn){const t=(await db).transaction('s','readwrite');fn(t.objectStore('s'));await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=t.onerror=()=>no(t.error||Error('abort'))})}
+const queue=fn=>saving=saving.then(fn).catch(e=>{console.warn(e);failed=true;say('이 기기에 저장하지 못했습니다. 저장 공간을 확인하고, 중요한 문서는 PDF로 저장해 두세요.')});
+function newName(){const n=new Date(),d='스캔 '+[n.getFullYear(),n.getMonth()+1,n.getDate()].map(x=>String(x).padStart(2,'0')).join('-');let k=1,t=d;while(docs.some(x=>x.name===t))t=`${d} (${++k})`;return t}
+async function thumbOf(b){const c=await load(b),s=Math.min(1,260/Math.max(c.width,c.height)),t=mk(c.width*s,c.height*s),g=t.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(c,0,0,t.width,t.height);const v=await(await jpg(t,.8)).arrayBuffer();free(c);free(t);return v}
+function shelve(d,on){const i=docs.findIndex(x=>x.id===d.id);if(i>=0){URL.revokeObjectURL(docs[i].url);docs.splice(i,1)}
+  if(on)docs.push({id:d.id,name:d.name,time:d.time,ids:d.ids,url:URL.createObjectURL(jpeg(d.thumb))});docs.sort((a,b)=>b.time-a.time);shelf()}
+function store(){if(!ready)return;
+  if(!doc){if(!pages.length)return;doc={id:++uid,name:newName(),ids:[]};$('name').value=doc.name;try{navigator.storage?.persist?.().catch(()=>{})}catch{}}
+  const d=doc,now=pages.slice();queue(async()=>{const put=[],ids=now.map(p=>p.id),name=d.name;
+    for(const p of now)if(saved.get(p.id)!==p.blob){const{url,blob,photo,...rest}=p;put.push([p.id,blob,{...rest,blob:await blob.arrayBuffer(),photo:await photo.arrayBuffer()}])}
+    if(!put.length&&d.kept===name&&ids.join()===d.ids.join()){failed=false;return}
+    const gone=d.ids.filter(k=>!ids.includes(k)),face=now[0]?.blob;if(face&&d.face!==face){d.thumb=await thumbOf(face);d.face=face}
+    const time=Date.now();
+    await change(o=>{for(const[id,,v]of put)o.put(v,'p'+id);for(const k of gone)o.delete('p'+k);
+      if(ids.length){o.put({id:d.id,name,time,ids,thumb:d.thumb},'d'+d.id);if(doc===d)o.put(d.id,'cur')}else{o.delete('d'+d.id);o.delete('cur')}
+      o.delete('ids');o.delete('pages')});
+    for(const[id,b]of put)saved.set(id,b);for(const k of gone)saved.delete(k);Object.assign(d,{ids,time,kept:name});failed=false;shelve(d,ids.length)})}
+// 열어 둔 문서를 저장하고 덮는다. 저장에 실패했으면 잃지 않도록 덮지 않는다
+async function shutDoc(){if(!doc)return true;store();await saving;if(failed)return false;
+  try{await change(o=>o.delete('cur'))}catch(e){console.warn(e)}
+  for(const p of pages){URL.revokeObjectURL(p.url);saved.delete(p.id)}pages=[];doc=null;return true}
+async function openDoc(id){if(busy||wip())return;busy=true;say('');let lost=0;
+  try{if(!await shutDoc())return;const o=await os(),v=await wait(o.get('d'+id));if(!v){docs=docs.filter(d=>d.id!==id);say('이 문서를 찾지 못했습니다.');return}
+    lost=await fill(v);await change(o=>o.put(id,'cur'));scrollTo(0,0)}
+  catch(e){console.error(e);say('이 문서를 열지 못했습니다. 다시 눌러 보세요.')}finally{busy=false;draw()}
+  if(lost)say(`${lost}쪽을 불러오지 못했습니다.`)}
+async function fill(v){const o=await os(),L=[];for(const p of await Promise.all(v.ids.map(k=>wait(o.get('p'+k)))))if(p)L.push({...p,blob:jpeg(p.blob),photo:jpeg(p.photo)});
+  for(const p of L){p.url=URL.createObjectURL(p.blob);saved.set(p.id,p.blob)}
+  doc={id:v.id,name:v.name,time:v.time,ids:v.ids,thumb:v.thumb,face:L[0]?.id===v.ids[0]?L[0]?.blob:null,kept:v.name};$('name').value=v.name;pages=L;return v.ids.length-L.length}
+const purge=id=>queue(async()=>{const v=await wait((await os()).get('d'+id));if(v?.gone)await change(o=>{for(const k of v.ids)o.delete('p'+k);o.delete('d'+id)})});
+const mark=(id,on)=>queue(async()=>{const v=await wait((await os()).get('d'+id));if(!v)return;if(on)v.gone=Date.now();else delete v.gone;await change(o=>o.put(v,'d'+id));shelve(v,!on)});
+function trash(id){if(busy)return;const d=docs.find(d=>d.id===id);if(!d)return;mark(id,true);const t=setTimeout(()=>purge(id),12000);say(`‘${d.name}’ 문서를 삭제했습니다.`,'되돌리기',()=>{clearTimeout(t);mark(id,false)})}
 async function restore(){let lost=0,old=[];
-  try{const o=(await db).transaction('s').objectStore('s'),[ids,v1]=await Promise.all([wait(o.get('ids')),wait(o.get('pages'))]);
-    if(ids){const o=(await db).transaction('s').objectStore('s');for(const v of await Promise.all(ids.map(id=>wait(o.get('p'+id)))))if(v){const p={...v,blob:jpeg(v.blob),photo:jpeg(v.photo)};saved.set(p.id,p.blob);old.push(p)}else lost++}
-    else for(const v of v1||[]){ // 예전 방식으로 저장된 쪽
+  try{const o=await os(),[ids,v1,cur,all]=await Promise.all([wait(o.get('ids')),wait(o.get('pages')),wait(o.get('cur')),wait(o.getAll(IDBKeyRange.bound('d','e',false,true)))]);
+    for(const v of all)if(!v.gone)shelve(v,true);else if(Date.now()-v.gone>15000)purge(v.id);
+    if(ids?.length){const o=await os();for(const v of await Promise.all(ids.map(id=>wait(o.get('p'+id)))))if(v){const p={...v,blob:jpeg(v.blob),photo:jpeg(v.photo)};saved.set(p.id,p.blob);old.push(p)}else lost++}
+    else if(v1)for(const v of v1){ // 예전 방식으로 저장된 쪽
       let blob,photo;try{blob=jpeg(await v.blob.arrayBuffer())}catch{}try{photo=jpeg(await v.photo.arrayBuffer())}catch{}
       if(photo&&!blob){const p={...v,photo};try{const c=await load(photo);await render(c,p);free(c);old.push(p)}catch{lost++}}
       else if(blob)old.push(photo?{...v,blob,photo}:{...v,blob,photo:blob,quad:FULL(),rot:0,mode:'raw'}); // 원본을 잃었으면 보정된 그림을 원본으로 쓴다
       else lost++}
-    for(const p of old)p.url=URL.createObjectURL(p.blob);pages=old.concat(pages)}catch(e){console.warn(e)}
+    else{const v=all.find(v=>v.id===cur&&!v.gone);if(v&&!pages.length){const mine=await fill(v);lost+=mine}}
+    if(old.length){for(const p of old)p.url=URL.createObjectURL(p.blob);pages=old.concat(pages)}}catch(e){console.warn(e)}
   ready=true;draw();if(lost)say(`예전에 찍은 ${lost}장은 원본이 지워져 불러오지 못했습니다. 다시 찍어 주세요.`)}
 const FULL=()=>[[0,0],[1,0],[1,1],[0,1]], INSET=()=>[[.06,.06],[.94,.06],[.94,.94],[.06,.94]];
 
@@ -384,8 +414,18 @@ $('ok').onclick=async()=>{if(busy||!cur)return;busy=true;$('ok').disabled=true;$
 addEventListener('resize',layout);
 addEventListener('keydown',e=>{if(busy)return;if(e.key==='Escape'){if(cam)$('camclose').click();else if(cur)close();else if(seenAt>=0)shut()}else if(seenAt>=0&&!cur&&!cam){const k=seenAt+({ArrowLeft:-1,ArrowRight:1}[e.key]||0);if(k!==seenAt&&k>=0&&k<pages.length)view(k)}});
 
+/* ---- 보관함 ---- */
+const when=t=>{const d=new Date(t),y=d.getFullYear();return(y===new Date().getFullYear()?'':y+'년 ')+`${d.getMonth()+1}월 ${d.getDate()}일`};
+function shelf(){const in_=pages.length>0;$('doc').hidden=!in_;$('box').hidden=in_||!docs.length;$('hero').classList.toggle('mini',in_||docs.length>0);if(in_)return;
+  $('boxcount').textContent=`보관함 ${docs.length}개`;$('docs').replaceChildren(...docs.map(d=>{const li=document.createElement('li'),b=document.createElement('button'),im=new Image(),t=document.createElement('span'),n=document.createElement('b'),m=document.createElement('small'),x=document.createElement('button');
+    b.className='open';im.src=d.url;im.alt='';n.textContent=d.name.trim()||'이름 없음';m.textContent=`${d.ids.length}쪽 · ${when(d.time)}`;t.append(n,m);b.append(im,t);b.onclick=()=>openDoc(d.id);
+    x.className='del';x.textContent='삭제';x.setAttribute('aria-label',n.textContent+' 삭제');x.onclick=()=>trash(d.id);li.append(b,x);return li}))}
+async function leave(){if(busy||wip())return false;busy=true;say('');let ok=false;try{ok=await shutDoc()}finally{busy=false}if(ok){draw();scrollTo(0,0)}return ok}
+$('home').onclick=leave;$('clear').onclick=async()=>{if(await leave())openCam()};
+let typing;$('name').oninput=()=>{if(!doc)return;doc.name=$('name').value;clearTimeout(typing);typing=setTimeout(store,400)};$('name').onchange=()=>{clearTimeout(typing);store()};
+
 /* ---- 목록 ---- */
-function draw(){store();$('doc').hidden=!pages.length;$('hero').classList.toggle('mini',!!pages.length);$('count').textContent=`${pages.length}쪽${pending?' (처리 중…)':''}`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
+function draw(){store();shelf();$('count').textContent=`${pages.length}쪽${pending?' (처리 중…)':''}`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
   $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="view" data-i="${i}" aria-label="${i+1}쪽 크게 보기"><img src="${p.url}" alt="">${p.found===false?'<span class="chk">모서리 확인</span>':''}</button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">삭제</button></div></li>`).join('')}
 $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;const i=+b.dataset.i,a=b.dataset.a,p=pages[i];
   if(a==='view')return view(i);if(a==='del')return remove(i);
@@ -404,7 +444,6 @@ function pdf(list,paper){
     obj(n+2,()=>{put(`<</Type/XObject/Subtype/Image/Width ${p.w}/Height ${p.h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${p.blob.size}>>\nstream\n`);put(p.blob);put('\nendstream')})});
   const x=len,n=off.length;put(`xref\n0 ${n}\n0000000000 65535 f \n`+off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<</Size ${n}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
   return new Blob(parts,{type:'application/pdf'})}
-const now=new Date(),day=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(x=>String(x).padStart(2,'0')).join('-');$('name').value='스캔 '+day;
 /* ---- 저장과 공유 (PDF 한 개 또는 쪽마다 JPG 한 장) ---- */
 const isJpg=()=>$('fjpg').checked,kind=()=>isJpg()?'JPG':'PDF';
 function make(){const n=$('name').value.replace(/\.(pdf|jpe?g)$/i,'').replace(/[\\/:*?"<>|]/g,' ').trim()||'스캔';
@@ -422,7 +461,6 @@ $('save').onclick=async()=>{if(busy||!pages.length||wip())return;
   if(isJpg()&&pages.length>1&&touch&&canShare(true))return send();
   busy=true;try{const F=make();for(const[i,f]of F.entries()){if(i)await new Promise(k=>setTimeout(k,350));const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
     say(F.length>1?`JPG ${F.length}장을 내려받습니다.`:kind()+'를 내려받습니다.')}finally{busy=false}};
-$('clear').onclick=()=>{if(busy||wip())return;drop();const old=pages;pages=[];draw();say('스캔한 내용을 지웠습니다.','되돌리기',()=>{pages=old.concat(pages);draw()})};
 
 /* ---- 설치, 오프라인 ---- */
 const app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;

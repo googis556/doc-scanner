@@ -71,6 +71,9 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 #fmt input{position:absolute;opacity:0;width:1px;height:1px}#fmt label{display:grid;place-items:center;min-height:46px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:16px;font-weight:600;cursor:pointer}#fmt label:first-of-type{border-radius:10px 0 0 10px}#fmt label:last-of-type{border-radius:0 10px 10px 0;border-left:0}
 #fmt input:checked+label{background:#2342c8;border-color:#2342c8;color:#fff}#fmt input:focus-visible+label{outline:3px solid var(--go);outline-offset:2px}
 #jpgnote{grid-column:1/-1;margin:0;font-size:14px;color:var(--sub);text-align:center}.save [hidden]{display:none}
+.top span{display:flex;gap:8px}#docs{list-style:none;margin:14px 0 26px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}
+#docs li{display:flex;align-items:center;background:var(--soft);border-radius:12px;padding-right:10px}#docs .open{flex:1;background:none;border:0;justify-content:flex-start;text-align:left;gap:14px;padding:10px}
+#docs img{width:52px;height:68px;object-fit:contain;flex:none}#docs .open span{display:grid;gap:2px}#docs b{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;line-height:1.35}#docs small{color:var(--sub);font-weight:400;font-size:14px}#docs .del{font-size:14px;padding:4px 12px;flex:none}
 #inst{margin-top:18px}
 </style></head><body>
 <header id="hero"><div>
@@ -81,13 +84,14 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 <svg viewBox="0 0 300 250" aria-hidden="true"><path d="M0 28 300 0V250H0Z" fill="#18309b"/><path d="M82 52 246 38 268 224 48 212Z" fill="#0d1c66"/><path d="M74 40 238 26 256 212 38 200Z" fill="#fff"/><path d="M238 26 256 212 170 207Z" fill="#dfe4fa"/><g stroke="#2342c8" stroke-width="7" stroke-linecap="round"><path d="M93 66 162 60" stroke-width="12"/><path d="M89 92 218 83M85 113 220 105M81 134 222 127M77 155 170 151"/></g><circle cx="207" cy="172" r="19" fill="none" stroke="#ff6b35" stroke-width="5"/><path d="M74 40 238 26 256 212 38 200Z" fill="none" stroke="#ff6b35" stroke-width="3"/><g fill="#ff6b35" stroke="#fff" stroke-width="3"><circle cx="74" cy="40" r="9"/><circle cx="238" cy="26" r="9"/><circle cx="256" cy="212" r="9"/><circle cx="38" cy="200" r="9"/></g></svg>
 </div></header>
 <main>
-<section id="doc" hidden><div class="top"><h2 id="count"></h2><button id="clear">새 문서</button></div><ul id="list"></ul>
+<section id="box" hidden><h2 id="boxcount"></h2><ul id="docs"></ul></section>
+<section id="doc" hidden><div class="top"><h2 id="count"></h2><span><button id="home">보관함</button><button id="clear">새 문서</button></span></div><ul id="list"></ul>
 <div class="save"><fieldset id="fmt"><legend>파일 형식</legend><input type="radio" name="fmt" id="fpdf" checked><label for="fpdf">PDF</label><input type="radio" name="fmt" id="fjpg"><label for="fjpg">JPG</label></fieldset>
-<label>파일 이름<input type="text" id="name" maxlength="80" autocomplete="off"></label>
+<label>문서 이름<input type="text" id="name" maxlength="80" autocomplete="off"></label>
 <label id="paperbox">용지<select id="paper"><option value="a4">A4에 맞춤</option><option value="fit">문서 크기 그대로</option></select></label>
 <button class="go" id="share" hidden>PDF 공유하기</button><button class="go" id="save">PDF 저장</button><p id="jpgnote" hidden>공유 창에서 ‘이미지 저장’을 누르면 사진 앱에 들어갑니다.</p></div></section>
-<div id="inst" hidden><button id="install" hidden>홈 화면에 설치</button><p class="note" id="ios" hidden>아이폰에서는 사파리의 공유 버튼을 누르고 ‘홈 화면에 추가’를 고르면 앱처럼 쓸 수 있습니다.</p></div>
-<p class="note">사진은 이 기기 안에서만 처리하며, 외부 서버로 보내는 연결은 막아 두었습니다. 작업 중인 스캔은 이 기기에만 남아 있고, ‘새 문서’를 누르면 지워집니다.</p>
+<div id="inst" hidden><button id="install" hidden>홈 화면에 설치</button><p class="note" id="ios" hidden>아이폰에서는 사파리의 공유 버튼을 누르고 ‘홈 화면에 추가’를 고르면 앱처럼 쓸 수 있습니다. 사파리에서만 쓰면 한동안 열지 않았을 때 보관함이 지워질 수 있으니 꼭 추가해 두세요.</p></div>
+<p class="note">사진은 이 기기 안에서만 처리하며, 외부 서버로 보내는 연결은 막아 두었습니다. 찍은 문서는 이 기기의 보관함에 자동으로 저장됩니다. 휴대폰을 바꾸거나 브라우저 데이터를 지우면 함께 사라지니, 중요한 문서는 PDF로도 저장해 두세요.</p>
 </main>
 <div id="camera" role="dialog" aria-modal="true" aria-label="문서 촬영" hidden>
 <div id="view"><video id="vid" playsinline muted></video><canvas id="live" aria-hidden="true"></canvas><svg id="trace" aria-hidden="true"><path id="line"/></svg></div>
@@ -103,4 +107,4 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 <div><select id="mode" aria-label="보정 방식"><option value="color">컬러 (그림자 제거)</option><option value="bw">흑백 (그림자 제거)</option><option value="raw">보정 없음</option></select><button id="rot">90° 회전</button><button id="full">사진 전체</button></div>
 <div><button id="cancel">취소</button><button class="go" id="ok">완료</button></div></div></div>
 <div id="msg" role="status" hidden><span></span><button hidden></button></div>
-<script src="app.js?v=12"></script></body></html>
+<script src="app.js?v=13"></script></body></html>
