@@ -63,7 +63,7 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 #bar{background:var(--bg);color:var(--ink);padding:12px 16px 18px;display:grid;gap:10px}
 #bar>div{display:flex;gap:8px;max-width:700px;width:100%;margin:auto}#bar>div>*{flex:1;padding-inline:6px}
 #hint{font-size:14px;color:var(--sub);text-align:center}
-#msg{position:fixed;left:16px;right:16px;bottom:20px;margin:auto;max-width:460px;background:#11183f;color:#fff;border:1px solid #5662a8;border-radius:12px;padding:12px 16px;z-index:9;display:flex;align-items:center;gap:12px}
+#msg{touch-action:none;user-select:none;-webkit-user-select:none;position:fixed;left:16px;right:16px;bottom:20px;margin:auto;max-width:460px;background:#11183f;color:#fff;border:1px solid #5662a8;border-radius:12px;padding:12px 16px;z-index:9;display:flex;align-items:center;gap:12px}
 #msg span{flex:1}#msg button{background:none;color:#ffb08f;border-color:#5662a8}
 @media(max-width:600px){#hero:not(.mini)>div{grid-template-columns:minmax(0,1fr);gap:18px}#hero svg{max-width:270px;margin:auto}#hero .acts .btn,#hero .acts button{flex:1 1 140px}.save{grid-template-columns:minmax(0,1fr)}}
 #share:not([hidden])+#save{background:var(--bg);border-color:var(--line);color:inherit;font-size:16px;min-height:46px}
@@ -107,4 +107,4 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 <div><select id="mode" aria-label="보정 방식"><option value="color">컬러 (그림자 제거)</option><option value="bw">흑백 (그림자 제거)</option><option value="raw">보정 없음</option></select><button id="rot">90° 회전</button><button id="full">사진 전체</button></div>
 <div><button id="cancel">취소</button><button class="go" id="ok">완료</button></div></div></div>
 <div id="msg" role="status" hidden><span></span><button hidden></button></div>
-<script src="app.js?v=14"></script></body></html>
+<script src="app.js?v=15"></script></body></html>

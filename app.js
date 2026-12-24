@@ -3,7 +3,15 @@ const $=i=>document.getElementById(i), MAX=2600, OUT=2200;
 let prefer='color'; // 새로 찍는 문서의 보정 방식. 새 문서에서 직접 고를 때만 바뀐다
 let pages=[], cur=null, uid=Date.now(), busy=false, timer;
 
-function say(t,act,fn){clearTimeout(timer);$('msg').hidden=!t;$('msg').firstChild.textContent=t||'';const b=$('msg').lastChild;b.hidden=!act;b.textContent=act||'';b.onclick=()=>{say('');fn()};if(t)timer=setTimeout(()=>say(''),act?7000:4500)}
+function say(t,act,fn){clearTimeout(timer);$('msg').style.cssText='';hold=null;$('msg').hidden=!t;$('msg').firstChild.textContent=t||'';const b=$('msg').lastChild;b.hidden=!act;b.textContent=act||'';b.onclick=()=>{say('');fn()};if(t)timer=setTimeout(()=>say(''),act?7000:4500)}
+// 알림은 손가락으로 밀면 따라오다가 사라진다. 살짝만 밀면 제자리로 돌아온다
+let hold=null;{const m=$('msg'),far=e=>[e.clientX-hold.x,e.clientY-hold.y];
+  m.onpointerdown=e=>{hold={x:e.clientX,y:e.clientY,t:e.timeStamp,on:false}};
+  m.onpointermove=e=>{if(!hold)return;const[x,y]=far(e),d=Math.hypot(x,y);if(!hold.on){if(d<8)return;hold.on=true;hold.side=Math.abs(x)>Math.abs(y);m.setPointerCapture(e.pointerId);clearTimeout(timer)}
+    m.style.transition='none';m.style.transform=hold.side?`translateX(${x}px)`:`translateY(${y}px)`;m.style.opacity=Math.max(.2,1-d/160)};
+  m.onpointerup=m.onpointercancel=e=>{const h=hold;if(!h?.on){hold=null;return}const[x,y]=far(e),v=h.side?x:y,quick=Math.abs(v)/Math.max(1,e.timeStamp-h.t)>.4;hold=null;m.style.transition='transform .16s ease-out,opacity .16s';
+    if(e.type==='pointerup'&&(Math.abs(v)>36||quick)){const w=Math.sign(v)*(h.side?innerWidth:160);m.style.transform=h.side?`translateX(${w}px)`:`translateY(${w}px)`;m.style.opacity=0;timer=setTimeout(()=>say(''),160)}
+    else{m.style.transform='';m.style.opacity='';timer=setTimeout(()=>say(''),3000)}}}
 const tick=()=>new Promise(r=>setTimeout(r,30));
 const mk=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w));c.height=Math.max(1,Math.round(h));return c};
 const jpg=(c,q)=>new Promise((r,j)=>c.toBlob(b=>b?r(b):j(Error('encode')),'image/jpeg',q));
@@ -23,7 +31,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='14',jobs=new Map();let brain=null,jobId=0;
+const VER='15',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
