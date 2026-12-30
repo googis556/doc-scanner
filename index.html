@@ -52,7 +52,7 @@ main{max-width:960px;margin:auto;padding:24px 20px 60px}
 #camhint{text-align:center;padding:10px 16px 0;font-size:15px;min-height:34px}
 #camrow{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;padding:10px 16px 22px}
 #camrow>:not(#snap){background:none;border-color:#5662a8;justify-self:center;font-size:15px}
-#snap{width:76px;height:76px;border-radius:50%;padding:0;background:var(--go);border:5px solid #fff;box-shadow:inset 0 0 0 4px #0b0f26}#snap:active{transform:scale(.94)}
+#snap{width:76px;height:76px;border-radius:50%;padding:0;background:var(--blue);border:5px solid #fff}#snap svg{width:42px;height:42px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}#snap:active{transform:scale(.94)}
 #camrow>#camclose.go{background:var(--go);border-color:var(--go)}#side>*{background:none;border-color:#5662a8;font-size:15px}#side #last{padding:3px;width:58px;height:68px;border-color:#fff;background:#fff}#last img{width:100%;height:100%;object-fit:contain}
 #viewer{position:fixed;inset:0;background:#2a2f4d;color:#fff;display:flex;flex-direction:column;z-index:4}
 #vtop{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:10px 14px;background:#0b0f26}#vtop>span{justify-self:end;display:flex;gap:8px}#vtop button{background:none;border-color:#5662a8;justify-self:start}#vtop span button{width:46px;padding:0;font-size:24px;line-height:1}
@@ -97,7 +97,7 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 <div id="camera" role="dialog" aria-modal="true" aria-label="문서 촬영" hidden>
 <div id="view"><video id="vid" playsinline muted></video><canvas id="live" aria-hidden="true"></canvas><svg id="trace" aria-hidden="true"><path id="line"/></svg></div>
 <p id="camhint" role="status"></p>
-<div id="camrow"><div id="side"><label class="btn" id="camfile" for="cam">기본 카메라</label><button id="last" aria-label="방금 찍은 결과 보기" hidden><img alt=""></button></div><button id="snap" aria-label="찍기"></button><button id="camclose">닫기</button></div></div>
+<div id="camrow"><div id="side"><label class="btn" id="camfile" for="cam">기본 카메라</label><button id="last" aria-label="방금 찍은 결과 보기" hidden><img alt=""></button></div><button id="snap" aria-label="스캔하기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5V5a2 2 0 0 1 2-2h2.5M16.500 3H19a2 2 0 0 1 2 2v2.500M21 16.500V19a2 2 0 0 1-2 2h-2.500M7.500 21H5a2 2 0 0 1-2-2v-2.500"/><path d="M8 9.500V7h8v2.500M8 14.500V17h8v-2.500"/><path d="M4.500 12h15"/></svg></button><button id="camclose">닫기</button></div></div>
 <div id="viewer" role="dialog" aria-modal="true" aria-label="스캔 결과" hidden>
 <div id="vtop"><button id="shut">닫기</button><b id="where" role="status"></b><span><button id="prev" aria-label="이전 쪽">‹</button><button id="next" aria-label="다음 쪽">›</button></span></div>
 <div id="sheet"><img id="pageimg" alt=""></div>
@@ -108,4 +108,4 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 <div><select id="mode" aria-label="보정 방식"><option value="color">컬러 (그림자 제거)</option><option value="bw">흑백 (그림자 제거)</option><option value="raw">보정 없음</option></select><button id="rot">90° 회전</button><button id="full">사진 전체</button></div>
 <div><button id="cancel">취소</button><button class="go" id="ok">완료</button></div></div></div>
 <div id="msg" role="status" hidden><span></span><button hidden></button></div>
-<script src="app.js?v=17"></script></body></html>
+<script src="app.js?v=18"></script></body></html>
