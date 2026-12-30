@@ -31,7 +31,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='15',jobs=new Map();let brain=null,jobId=0;
+const VER='16',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -462,10 +462,11 @@ function make(){const n=$('name').value.replace(/\.(pdf|jpe?g)$/i,'').replace(/[
   const w=String(pages.length).length;return pages.map((p,i)=>new File([p.blob],n+(pages.length>1?'-'+String(i+1).padStart(w,'0'):'')+'.jpg',{type:'image/jpeg'}))}
 const canShare=jpg=>{try{return!!navigator.canShare?.({files:[jpg?new File(['x'],'a.jpg',{type:'image/jpeg'}):new File(['x'],'a.pdf',{type:'application/pdf'})]})}catch{return false}};
 const touch=matchMedia('(pointer: coarse)').matches;
-function format(){const j=isJpg(),s=canShare(j);$('share').hidden=!s;$('share').textContent=kind()+' 공유하기';$('save').textContent=kind()+' 저장';$('paperbox').hidden=j;$('jpgnote').hidden=!(j&&s&&touch);try{localStorage.format=kind()}catch{}}
+function format(){const j=isJpg(),s=canShare(j);$('share').hidden=!s;// 아이폰은 내려받기를 누르면 파일 화면이 한 번 더 끼어든다. 공유 창에서 저장까지 되므로 버튼을 하나로 합친다
+  const one=apple&&s;$('save').hidden=one;$('share').textContent=kind()+(one?' 저장·공유':' 공유하기');$('save').textContent=kind()+' 저장';$('paperbox').hidden=j;$('jpgnote').hidden=!(s&&touch&&(j||one));$('jpgnote').textContent=j?'열리는 창에서 ‘이미지 저장’을 누르면 사진 앱에 들어갑니다.':'열리는 창에서 ‘파일에 저장’을 누르면 파일 앱에 들어갑니다.';try{localStorage.format=kind()}catch{}}
 try{if(localStorage.format==='JPG')$('fjpg').checked=true}catch{}
 $('fpdf').onchange=$('fjpg').onchange=format;format();
-async function send(){if(busy||!pages.length||wip())return;busy=true;try{await navigator.share({files:make()})}catch(e){if(e.name!=='AbortError'){console.error(e);say(`공유하지 못했습니다. ${isJpg()&&pages.length>1?'PDF로 바꿔서 공유해 보세요.':kind()+' 저장을 눌러 주세요.'}`)}}finally{busy=false}}
+async function send(){if(busy||!pages.length||wip())return;busy=true;try{await navigator.share({files:make()})}catch(e){if(e.name!=='AbortError'){console.error(e);say(`공유하지 못했습니다. ${isJpg()&&pages.length>1?'PDF로 바꿔서 공유해 보세요.':$('save').hidden?'다시 눌러 보세요.':kind()+' 저장을 눌러 주세요.'}`)}}finally{busy=false}}
 $('share').onclick=send;
 $('save').onclick=async()=>{if(busy||!pages.length||wip())return;
   // 휴대폰은 여러 파일을 잇달아 내려받지 못하는 경우가 많아, 공유 창에서 한꺼번에 저장하게 한다
