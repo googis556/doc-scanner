@@ -31,7 +31,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='18',jobs=new Map();let brain=null,jobId=0;
+const VER='19',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -436,10 +436,27 @@ async function leave(){if(busy||wip())return false;busy=true;say('');let ok=fals
 $('home').onclick=leave;$('clear').onclick=async()=>{if(await leave())openCam()};
 let typing;$('name').oninput=()=>{if(!doc)return;doc.name=$('name').value;clearTimeout(typing);typing=setTimeout(store,400)};$('name').onchange=()=>{clearTimeout(typing);store()};
 
+/* ---- 끌어서 순서 바꾸기: 손가락은 꾹 눌러서, 마우스는 바로 끈다 ---- */
+let drag=null,dropped=-1e9;{const L=$('list');
+  const lift=()=>{const d=drag;if(!d||d.on||busy||pages.length<2||!d.li.isConnected){if(d&&!d.on)drag=null;return}d.on=true;const b=d.li.getBoundingClientRect();d.dx=d.x-b.left;d.dy=d.y-b.top;d.els=[...L.children];d.was=pages.slice();d.li.classList.add('lift');try{L.setPointerCapture(d.id)}catch{}navigator.vibrate?.(12);d.raf=requestAnimationFrame(slide);put()};
+  // 화면 위아래 끝에 대고 있으면 목록을 굴린다
+  const slide=()=>{const d=drag;if(!d?.on)return;const v=d.y<80?-9:d.y>innerHeight-80?9:0;if(v){scrollBy(0,v);put()}d.raf=requestAnimationFrame(slide)};
+  const put=()=>{const d=drag,li=d.li;if(!li.isConnected)return done(false);const q=L.getBoundingClientRect(),X=d.x-q.left+L.offsetLeft,Y=d.y-q.top+L.offsetTop; // 움직이는 중인 모습이 아니라 놓일 자리로 판단한다
+    const over=[...L.children].find(o=>o!==li&&X>o.offsetLeft&&X<o.offsetLeft+o.offsetWidth&&Y>o.offsetTop&&Y<o.offsetTop+o.offsetHeight);
+    if(over){const all=[...L.children],old=new Map(all.map(o=>[o,o.getBoundingClientRect()]));if(all.indexOf(over)>all.indexOf(li))over.after(li);else over.before(li);all.forEach(o=>o.getAnimations().forEach(a=>a.cancel()));
+      [...L.children].forEach((o,i)=>{o.querySelector('i').textContent=i+1;if(o===li||calm)return;const a=old.get(o),b=o.getBoundingClientRect();if(a.left!==b.left||a.top!==b.top)o.animate([{transform:`translate(${a.left-b.left}px,${a.top-b.top}px)`},{transform:'none'}],{duration:160,easing:'ease-out'})})}
+    li.style.transform='none';const b=li.getBoundingClientRect();li.style.transform=`translate(${d.x-d.dx-b.left}px,${d.y-d.dy-b.top}px) scale(1.04)`};
+  const done=ok=>{const d=drag;if(!d)return;drag=null;clearTimeout(d.wait);if(!d.on)return;cancelAnimationFrame(d.raf);d.li.classList.remove('lift');d.li.style.transform='';if(d.moved)dropped=performance.now();
+    if(!d.li.isConnected)return;const now=[...L.children].map(o=>d.was[d.els.indexOf(o)]);if(ok&&pages.length===d.was.length&&pages.every((p,i)=>p===d.was[i]))pages=now;draw()};
+  L.onpointerdown=e=>{const li=e.target.closest('.pic')?.parentNode;if(!li||!e.isPrimary||e.button){if(drag)done(false);return}done(false);drag={li,id:e.pointerId,x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY,mouse:e.pointerType==='mouse'};if(!drag.mouse)drag.wait=setTimeout(lift,320)};
+  L.onpointermove=e=>{const d=drag;if(!d||e.pointerId!==d.id)return;d.x=e.clientX;d.y=e.clientY;const far=Math.hypot(d.x-d.x0,d.y-d.y0);if(d.on){if(far>6)d.moved=true;put()}else if(far>8){if(d.mouse){d.moved=true;lift()}else{clearTimeout(d.wait);drag=null}}};
+  L.onpointerup=()=>done(true);L.onpointercancel=()=>done(false);L.oncontextmenu=e=>{if(e.target.closest('.pic'))e.preventDefault()};
+  L.addEventListener('touchmove',e=>{if(drag?.on&&e.cancelable)e.preventDefault()},{passive:false})}
+
 /* ---- 목록 ---- */
-function draw(){store();shelf();$('count').textContent=`${pages.length}쪽${pending?' (처리 중…)':''}`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
-  $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="view" data-i="${i}" aria-label="${i+1}쪽 크게 보기"><img src="${p.url}" alt="">${p.found===false?'<span class="chk">모서리 확인</span>':''}</button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">${BIN}</button></div></li>`).join('')}
-$('list').onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;const i=+b.dataset.i,a=b.dataset.a,p=pages[i];
+function draw(){store();shelf();$('order').hidden=pages.length<2;$('count').textContent=`${pages.length}쪽${pending?' (처리 중…)':''}`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
+  $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="view" data-i="${i}" aria-label="${i+1}쪽 크게 보기"><img src="${p.url}" alt="" draggable="false"><i>${i+1}</i>${p.found===false?'<span class="chk">모서리 확인</span>':''}</button><div class="row">${pages.length<2?'':`<button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>←</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>→</button>`}<button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">${BIN}</button></div></li>`).join('')}
+$('list').onclick=async e=>{if(performance.now()-dropped<400)return;const b=e.target.closest('button');if(!b||busy)return;const i=+b.dataset.i,a=b.dataset.a,p=pages[i];
   if(a==='view')return view(i);if(a==='del')return remove(i);
   {const j=i+(a==='up'?-1:1);[pages[i],pages[j]]=[pages[j],pages[i]]}draw()};
 
