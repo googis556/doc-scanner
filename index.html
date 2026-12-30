@@ -74,6 +74,7 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 .top span{display:flex;gap:8px}#docs{list-style:none;margin:14px 0 26px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}
 #docs li{display:flex;align-items:center;background:var(--soft);border-radius:12px;padding-right:10px}#docs .open{flex:1;background:none;border:0;justify-content:flex-start;text-align:left;gap:14px;padding:10px}
 #docs img{width:52px;height:68px;object-fit:contain;flex:none}#docs .open span{display:grid;gap:2px}#docs b{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;line-height:1.35}#docs small{color:var(--sub);font-weight:400;font-size:14px}#docs .del{font-size:14px;padding:4px 12px;flex:none}
+.bin{width:24px;height:24px;fill:none;stroke:light-dark(#d92d20,#ff7066);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}#vbar #drop{flex:0 0 64px}
 #inst{margin-top:18px}
 </style></head><body>
 <header id="hero"><div>
@@ -96,15 +97,15 @@ body:has(#viewer:not([hidden])) #msg,body:has(#camera:not([hidden])) #msg{bottom
 <div id="camera" role="dialog" aria-modal="true" aria-label="문서 촬영" hidden>
 <div id="view"><video id="vid" playsinline muted></video><canvas id="live" aria-hidden="true"></canvas><svg id="trace" aria-hidden="true"><path id="line"/></svg></div>
 <p id="camhint" role="status"></p>
-<div id="camrow"><button id="camclose">닫기</button><button id="snap" aria-label="찍기"></button><div id="side"><label class="btn" id="camfile" for="cam">기본 카메라</label><button id="last" aria-label="방금 찍은 결과 보기" hidden><img alt=""></button></div></div></div>
+<div id="camrow"><div id="side"><label class="btn" id="camfile" for="cam">기본 카메라</label><button id="last" aria-label="방금 찍은 결과 보기" hidden><img alt=""></button></div><button id="snap" aria-label="찍기"></button><button id="camclose">닫기</button></div></div>
 <div id="viewer" role="dialog" aria-modal="true" aria-label="스캔 결과" hidden>
 <div id="vtop"><button id="shut">닫기</button><b id="where" role="status"></b><span><button id="prev" aria-label="이전 쪽">‹</button><button id="next" aria-label="다음 쪽">›</button></span></div>
 <div id="sheet"><img id="pageimg" alt=""></div>
-<div id="vbar"><p id="warn" hidden>모서리를 찾지 못한 쪽입니다. 모서리를 수정하거나 다시 찍으세요.</p><div><button class="go" id="again">다시 찍기</button><button id="fix">모서리 수정</button><button id="drop">삭제</button></div></div></div>
+<div id="vbar"><p id="warn" hidden>모서리를 찾지 못한 쪽입니다. 모서리를 수정하거나 다시 찍으세요.</p><div><button class="go" id="again">다시 찍기</button><button id="fix">모서리 수정</button><button id="drop" aria-label="이 쪽 삭제"><svg class="bin" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2L17.5 7M10.2 10.8v5.4M13.8 10.8v5.4"/></svg></button></div></div></div>
 <div id="edit" role="dialog" aria-modal="true" aria-label="모서리 맞추기" hidden>
 <div id="stage"><canvas id="cv"></canvas><svg><polygon id="poly"/></svg><canvas id="lens" width="240" height="240" hidden></canvas></div>
 <div id="bar"><p id="hint"></p>
 <div><select id="mode" aria-label="보정 방식"><option value="color">컬러 (그림자 제거)</option><option value="bw">흑백 (그림자 제거)</option><option value="raw">보정 없음</option></select><button id="rot">90° 회전</button><button id="full">사진 전체</button></div>
 <div><button id="cancel">취소</button><button class="go" id="ok">완료</button></div></div></div>
 <div id="msg" role="status" hidden><span></span><button hidden></button></div>
-<script src="app.js?v=16"></script></body></html>
+<script src="app.js?v=17"></script></body></html>

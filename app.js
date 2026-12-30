@@ -31,7 +31,7 @@ function shrink(src,sw,sh){ // 한 번에 줄이면 잡음이 남으므로 절�
   const s=480/Math.max(sw,sh),c=mk(sw*s,sh*s),w=c.width,h=c.height,g=c.getContext('2d',{willReadFrequently:true});let t=src,tw=sw;
   while(tw>w*2.2){const u=mk(tw/2,tw/2*sh/sw);u.getContext('2d').drawImage(t,0,0,u.width,u.height);if(t!==src)free(t);t=u;tw=u.width}
   g.drawImage(t,0,0,w,h);if(t!==src)free(t);const data=g.getImageData(0,0,w,h).data;free(c);return{data,w,h}}
-const VER='16',jobs=new Map();let brain=null,jobId=0;
+const VER='17',jobs=new Map();let brain=null,jobId=0;
 // 워커를 미리 띄워 두면 카메라를 켜자마자 찾기 시작한다
 function wake(){if(brain)return brain;const b=brain=new Worker('detect.js?v='+VER);
   b.onmessage=e=>{const j=jobs.get(e.data.id);jobs.delete(e.data.id);j?.(e.data)};
@@ -426,18 +426,19 @@ addEventListener('resize',layout);
 addEventListener('keydown',e=>{if(busy)return;if(e.key==='Escape'){if(cam)$('camclose').click();else if(cur)close();else if(seenAt>=0)shut()}else if(seenAt>=0&&!cur&&!cam){const k=seenAt+({ArrowLeft:-1,ArrowRight:1}[e.key]||0);if(k!==seenAt&&k>=0&&k<pages.length)view(k)}});
 
 /* ---- 보관함 ---- */
+const BIN=$('drop').innerHTML; // 휴지통 그림
 const when=t=>{const d=new Date(t),y=d.getFullYear();return(y===new Date().getFullYear()?'':y+'년 ')+`${d.getMonth()+1}월 ${d.getDate()}일`};
 function shelf(){const in_=pages.length>0;$('doc').hidden=!in_;$('box').hidden=in_||!docs.length;$('hero').classList.toggle('mini',in_||docs.length>0);if(in_)return;
   $('boxcount').textContent=`보관함 ${docs.length}개`;$('docs').replaceChildren(...docs.map(d=>{const li=document.createElement('li'),b=document.createElement('button'),im=new Image(),t=document.createElement('span'),n=document.createElement('b'),m=document.createElement('small'),x=document.createElement('button');
     b.className='open';im.src=d.url;im.alt='';n.textContent=d.name.trim()||'이름 없음';m.textContent=`${d.ids.length}쪽 · ${when(d.time)}`;t.append(n,m);b.append(im,t);b.onclick=()=>openDoc(d.id);
-    x.className='del';x.textContent='삭제';x.setAttribute('aria-label',n.textContent+' 삭제');x.onclick=()=>trash(d.id);li.append(b,x);return li}))}
+    x.className='del';x.innerHTML=BIN;x.setAttribute('aria-label',n.textContent+' 삭제');x.onclick=()=>trash(d.id);li.append(b,x);return li}))}
 async function leave(){if(busy||wip())return false;busy=true;say('');let ok=false;try{ok=await shutDoc()}finally{busy=false}if(ok){draw();scrollTo(0,0)}return ok}
 $('home').onclick=leave;$('clear').onclick=async()=>{if(await leave())openCam()};
 let typing;$('name').oninput=()=>{if(!doc)return;doc.name=$('name').value;clearTimeout(typing);typing=setTimeout(store,400)};$('name').onchange=()=>{clearTimeout(typing);store()};
 
 /* ---- 목록 ---- */
 function draw(){store();shelf();$('count').textContent=`${pages.length}쪽${pending?' (처리 중…)':''}`;$('shoot').textContent=pages.length?'다음 장 찍기':'문서 찍기';
-  $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="view" data-i="${i}" aria-label="${i+1}쪽 크게 보기"><img src="${p.url}" alt="">${p.found===false?'<span class="chk">모서리 확인</span>':''}</button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">삭제</button></div></li>`).join('')}
+  $('list').innerHTML=pages.map((p,i)=>`<li><button class="pic" data-a="view" data-i="${i}" aria-label="${i+1}쪽 크게 보기"><img src="${p.url}" alt="">${p.found===false?'<span class="chk">모서리 확인</span>':''}</button><div class="row"><button data-a="up" data-i="${i}" aria-label="${i+1}쪽을 앞으로"${i?'':' disabled'}>앞</button><button data-a="down" data-i="${i}" aria-label="${i+1}쪽을 뒤로"${i<pages.length-1?'':' disabled'}>뒤</button><button data-a="del" data-i="${i}" aria-label="${i+1}쪽 삭제">${BIN}</button></div></li>`).join('')}
 $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;const i=+b.dataset.i,a=b.dataset.a,p=pages[i];
   if(a==='view')return view(i);if(a==='del')return remove(i);
   {const j=i+(a==='up'?-1:1);[pages[i],pages[j]]=[pages[j],pages[i]]}draw()};
